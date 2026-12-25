@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::core::*;
-use windows::Foundation::{IReference, PropertyValue, TimeSpan};
+use windows::Foundation::{IReference, PropertyValue, TimeSpan, TypedEventHandler};
 use windows::Graphics::Effects::IGraphicsEffectSource;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
@@ -441,44 +441,45 @@ impl Glass {
 }
 
 /// Windows 10 goes on drawing frame after frame, and wakes this thread for each, as long as an animation is attached
-/// to anything, even when it ended long ago. With this on, `tidy` takes off those that are over.
+/// to anything, even when it ended long ago. With this on, `run` takes them off when they are over.
 pub static TIDY: AtomicBool = AtomicBool::new(false);
-/// What is attached to what, and when it is over.
-type Running = Vec<(CompositionObject, HSTRING, Instant)>;
 thread_local! {
-    static RUNNING: RefCell<Running> = const { RefCell::new(vec![]) };
+    /// What is attached to what, each with a number of its own.
+    static RUNNING: RefCell<Vec<(u64, CompositionObject, HSTRING)>> = const { RefCell::new(vec![]) };
+    static COUNT: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Start an animation that ends by itself after `time`.
-pub fn run(o: &impl Interface, name: &HSTRING, a: &impl Interface, time: Duration) -> Result<()> {
-    let o: CompositionObject = o.cast()?;
-    o.StartAnimation(name, &a.cast::<CompositionAnimation>()?)?;
-    if TIDY.load(Relaxed) {
-        // It starts with the next frame, not now.
-        let end = Instant::now() + time + Duration::from_millis(150);
-        RUNNING.with_borrow_mut(|r| match r.iter_mut().find(|x| x.0 == o && x.1 == *name) {
-            Some(x) => x.2 = end,
-            None => r.push((o, name.clone(), end)),
-        });
+/// Start an animation that ends by itself.
+pub fn run(o: &impl Interface, name: &HSTRING, a: &impl Interface) -> Result<()> {
+    let (o, a): (CompositionObject, CompositionAnimation) = (o.cast()?, a.cast()?);
+    if !TIDY.load(Relaxed) {
+        return o.StartAnimation(name, &a);
     }
+    // Only the compositor knows when it is over. It may begin long after this, on a computer that is busy, and what is
+    // taken off before that stays where it was: an island would never come out.
+    let me = COUNT.get() + 1;
+    COUNT.set(me);
+    let batch = o.Compositor()?.CreateScopedBatch(CompositionBatchTypes::Animation)?;
+    batch.Completed(&TypedEventHandler::new(move |_, _| {
+        over(me);
+        Ok(())
+    }))?;
+    let started = o.StartAnimation(name, &a);
+    batch.End()?;
+    started?;
+    RUNNING.with_borrow_mut(|r| {
+        // It takes the place of the one before, whose end is no longer of interest.
+        r.retain(|x| x.1 != o || x.2 != *name);
+        r.push((me, o, name.clone()));
+    });
     Ok(())
 }
-/// Take off the animations that are over; what they moved stays where it is. Returns when to call again.
-pub fn tidy(now: Instant) -> Option<Instant> {
-    RUNNING.with_borrow_mut(|r| {
-        r.retain(|(o, name, end)| {
-            if now >= *end {
-                let _ = o.StopAnimation(name);
-            }
-            now < *end
-        });
-        r.iter().map(|x| x.2).min()
-    })
-}
-/// Until a spring is so close to its end that nobody can tell.
-pub fn length(s: Spring) -> Duration {
-    let rate = if s.zeta > 1.0 { s.omega * (s.zeta - (s.zeta * s.zeta - 1.0).sqrt()) } else { s.omega * s.zeta };
-    Duration::from_secs_f32((14.0 / rate.max(0.1)).min(20.0))
+/// Take it off, unless another one has taken its place. What it moved stays where it is.
+fn over(it: u64) {
+    let done = RUNNING.with_borrow_mut(|r| r.iter().position(|x| x.0 == it).map(|i| r.swap_remove(i)));
+    if let Some((_, o, name)) = done {
+        let _ = o.StopAnimation(&name);
+    }
 }
 
 /// Run one number on a spring in the compositor, starting from where it is and how fast it moves.
@@ -493,7 +494,7 @@ pub fn drive(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, a: 
             x.SetInitialValue(&single(from)?)?;
             x.SetInitialVelocity(v)?;
             x.SetFinalValue(&single(target)?)?;
-            run(props, name, &x, length(s))
+            run(props, name, &x)
         }
         _ => {
             props.InsertScalar(name, target)?;
@@ -519,7 +520,7 @@ pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, dela
         a.SetDelayTime(span(delay))?;
         a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
     }
-    run(&v, h!("Opacity"), &a, time + delay)
+    run(&v, h!("Opacity"), &a)
 }
 
 /// Both sides of a visual's size, each animated on its own: other movements touch only one of them.
@@ -534,7 +535,7 @@ pub fn zoom(v: &impl Interface, from: Option<f32>, to: f32, time: Duration) -> R
     }
     a.InsertKeyFrameWithEasingFunction(1.0, to, &ease(&c)?)?;
     a.SetDuration(span(time.max(Duration::from_millis(1))))?;
-    SIDES.iter().try_for_each(|n| run(&v, n, &a, time))
+    SIDES.iter().try_for_each(|n| run(&v, n, &a))
 }
 
 /// Set one number of something that may be moving, at once. An animation surely takes the place of
@@ -546,7 +547,7 @@ pub fn put(o: &impl Interface, name: &HSTRING, v: f32) -> Result<()> {
     a.InsertKeyFrame(0.0, v)?;
     a.InsertKeyFrame(1.0, v)?;
     a.SetDuration(span(Duration::from_millis(1)))?;
-    run(&o, name, &a, Duration::ZERO)
+    run(&o, name, &a)
 }
 
 /// Send one number of something to a value: on a spring that starts from where it is, as fast as it
@@ -569,7 +570,7 @@ pub fn go(o: &impl Interface, name: &HSTRING, from: Option<f32>, to: f32, on: Op
         a.SetDelayTime(span(after))?;
         a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
     }
-    run(&o, name, &a, length(s) + after)
+    run(&o, name, &a)
 }
 pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>, after: Duration) -> Result<()> {
     SIDES.iter().try_for_each(|n| go(v, n, from, to, on, after))

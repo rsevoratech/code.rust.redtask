@@ -1,6 +1,6 @@
 //! What makes the bar feel alive: coming out from under the pointer, icons that give way and hop,
 //! light spreading from a click. All of it runs in the compositor. Sizes are physical pixels.
-use crate::glass::{fade, go, length, run, scale, single, span, ui_color, Glass};
+use crate::glass::{fade, go, run, scale, single, span, ui_color, Glass};
 use crate::{Bitmap, Gfx, Painter};
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -75,7 +75,7 @@ pub fn hop(v: &Visual, up: f32, time: Duration) -> Result<()> {
             a.InsertKeyFrameWithEasingFunction(*t, *x, *e)?;
         }
         a.SetDuration(span(time))?;
-        run(v, name, &a, time)
+        run(v, name, &a)
     };
     move_through(h!("Offset.Y"), &[(0.08, 0.0, &fall), (0.36, -up, &rise), (0.64, 0.0, &fall), (0.80, -up * 0.16, &rise), (1.0, 0.0, &fall)])?;
     move_through(h!("Scale.X"), &[(0.08, 1.08, &fall), (0.24, 0.95, &rise), (0.60, 0.98, &fall), (0.70, 1.10, &rise), (1.0, 1.0, &rise)])?;
@@ -89,7 +89,7 @@ pub fn dip(v: &Visual, down: f32, on: Option<Spring>) -> Result<()> {
     a.SetPeriod(span(s.period()))?;
     a.SetFinalValue(&single(0.0)?)?;
     a.SetInitialVelocity(down * s.omega * 1.7)?;
-    run(v, h!("Offset.Y"), &a, length(s))?;
+    run(v, h!("Offset.Y"), &a)?;
     scale(v, None, 1.0, on, Duration::ZERO)
 }
 
@@ -178,7 +178,7 @@ pub fn fly(gfx: &Rc<Gfx>, b: &Bitmap, k: f32, from: Rect, to: Rect, radius: f32,
         }
         a.InsertKeyFrameWithEasingFunction(1.0, end, on)?;
         a.SetDuration(span(time))?;
-        run(&v, name, &a, time)
+        run(&v, name, &a)
     };
     let (x, y) = (from.cx() - from.w * 0.35, from.cy() - from.h * 0.35);
     keys(h!("Offset.X"), x, from.x, to.x, &side)?;
@@ -189,7 +189,7 @@ pub fn fly(gfx: &Rc<Gfx>, b: &Bitmap, k: f32, from: Rect, to: Rect, radius: f32,
         let a = c.CreateScalarKeyFrameAnimation()?;
         [(0.0, 0.0), (0.12, 1.0), (1.0, 1.0)].iter().try_for_each(|(t, o)| a.InsertKeyFrame(*t, *o))?;
         a.SetDuration(span(time))?;
-        run(&v, h!("Opacity"), &a, time)?;
+        run(&v, h!("Opacity"), &a)?;
     }
     Ok(v)
 }
@@ -223,7 +223,7 @@ fn shine(v: &SpriteVisual, keys: &[(f32, f32)], time: Duration) -> Result<()> {
     let a = v.Compositor()?.CreateScalarKeyFrameAnimation()?;
     keys.iter().try_for_each(|(t, k)| a.InsertKeyFrame(*t, *k))?;
     a.SetDuration(span(time))?;
-    run(v, h!("Opacity"), &a, time)
+    run(v, h!("Opacity"), &a)
 }
 
 /// A glow on the edge of the screen where the pointer touches it.

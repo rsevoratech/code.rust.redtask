@@ -166,7 +166,7 @@ impl Wave {
             let a = c.CreateScalarKeyFrameAnimation()?;
             a.InsertKeyFrameWithEasingFunction(1.0, v.clamp(0.0, 1.0), &c.CreateLinearEasingFunction()?)?;
             a.SetDuration(span(time))?;
-            run(&self.props, n, &a, time)?;
+            run(&self.props, n, &a)?;
         }
         Ok(())
     }
@@ -304,6 +304,6 @@ impl Lens {
         let a = c.CreateScalarKeyFrameAnimation()?;
         a.InsertKeyFrame(1.0, k)?;
         a.SetDuration(span(time.max(Duration::from_millis(1))))?;
-        run(&self.props, h!("k"), &a, time)
+        run(&self.props, h!("k"), &a)
     }
 }

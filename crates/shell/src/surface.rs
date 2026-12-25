@@ -192,7 +192,7 @@ impl Body {
             a.InsertKeyFrame(t, v)?;
         }
         a.SetDuration(smooth_compose::glass::span(Duration::from_millis(900)))?;
-        smooth_compose::glass::run(&self.thumb, h!("Opacity"), &a, Duration::from_millis(900))
+        smooth_compose::glass::run(&self.thumb, h!("Opacity"), &a)
     }
 }
 

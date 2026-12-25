@@ -402,7 +402,7 @@ impl App {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         }
-        self.timers.iter().map(|t| t.1).chain(next).chain(smooth_compose::glass::tidy(now)).min()
+        self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
     fn refresh(&mut self, dirty: u32) {
