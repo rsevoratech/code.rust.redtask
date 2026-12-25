@@ -248,6 +248,9 @@ impl App {
         }
         let was = std::mem::replace(&mut self.hover, hit);
         self.slider();
+        if hit.is_some() {
+            self.later(Tick::Stray, 1000);
+        }
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
@@ -281,6 +284,18 @@ impl App {
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
     }
 
+    /// Windows does not always say that the pointer has left, for one when it left with a button down that was then let go
+    /// of elsewhere. Without a look of our own an island would stay lifted, and the slider out.
+    pub fn stray(&mut self) {
+        let Some((win, ..)) = self.hover else { return };
+        if matches!(self.grab, Grab::None) && !self.run.hands_off && !win::under_pointer(win) {
+            if let Some(n) = self.index(win) {
+                self.point(n, None);
+            }
+        } else {
+            self.after(Tick::Stray, 1000);
+        }
+    }
     /// On which screen the volume slider belongs next to the speaker: where the pointer is on that island, or is
     /// dragging the slider, wherever it has got to.
     pub fn slider_wanted(&self) -> Option<isize> {

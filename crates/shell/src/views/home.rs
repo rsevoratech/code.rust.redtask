@@ -11,6 +11,8 @@ use smooth_core::{rect, Rect};
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+/// The line above a list with what is for all of it.
+const TOP: f32 = 28.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -107,6 +109,19 @@ pub fn draw(ui: &mut Ui) {
             list.cut_bottom(6.0);
         }
         let rows = rows(st, on);
+        // What is for the whole list stays above it, where nobody has to go through the list to find it.
+        if rows > 0 && on != Tab::Todo {
+            let mut top = list.cut_top(TOP);
+            list.cut_top(4.0);
+            let wide = |ui: &Ui, s: &str| ui.p.measure(s, 13.0, 600).ceil() + 24.0;
+            let (all, clear) = (tr("Show everything"), tr("Clear everything"));
+            let r = top.cut_right(wide(ui, clear));
+            ui.button(r, None, clear, Kind::Quiet, if on == Tab::Stash { Act::StashClear } else { Act::NotesClear });
+            if on == Tab::Stash {
+                let r = top.cut_left(wide(ui, all));
+                ui.button(r, None, all, Kind::Quiet, Act::Open(What::Clips));
+            }
+        }
         if rows == 0 {
             match on {
                 Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
@@ -119,8 +134,7 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
             }
         } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            ui.out.body = Some((list, rows as f32 * row_height(on)));
         }
     }
     if h.calendar {
@@ -270,9 +284,6 @@ pub fn body(ui: &mut Ui) {
                     ui.text(&sub, rect(r.x, r.y + 24.0, r.w, 16.0), 11.5, 400, c.dim);
                 }
             }
-            let [more, clear] = a.center(a.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return };
-            ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
-            ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
         }
         Tab::Todo => {
             for (i, t) in st.todos.iter().enumerate() {
@@ -307,7 +318,6 @@ pub fn body(ui: &mut Ui) {
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
-            ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
     }
 }

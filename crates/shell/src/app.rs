@@ -63,6 +63,8 @@ pub enum Tick {
     Switcher,
     /// The volume slider comes out, or goes back in.
     Slider,
+    /// Is the pointer still where it was last seen?
+    Stray,
     Apps,
     Files,
     Towns,
@@ -587,6 +589,7 @@ impl App {
             }
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
+            Tick::Stray => self.stray(),
             Tick::Slider => {
                 self.shown.slider = self.slider_wanted();
                 self.dirty |= topic::SOUND;

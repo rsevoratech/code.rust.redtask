@@ -17,7 +17,9 @@ pub const SLOT: f32 = 42.0;
 /// How much longer the volume slider makes its island, with the space around it, and the least that is of any use.
 pub const SLIDER: f32 = 116.0;
 pub const SLIDER_MIN: f32 = 66.0;
-const ICON: f32 = 26.0;
+/// Of an app. Tiles are drawn a little smaller in it than round ones, see `image::neat`.
+const ICON: f32 = 28.0;
+const MARK: f32 = 26.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -518,7 +520,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
     f.add(SLOT, |ui, r| {
         let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(ICON, ICON), draw: Drawn::Mark, magnify: true });
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(MARK, MARK), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());

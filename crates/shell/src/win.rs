@@ -327,6 +327,11 @@ pub fn capture(h: Option<isize>) {
         }
     }
 }
+/// Is the pointer really on this window?
+pub fn under_pointer(h: isize) -> bool {
+    let mut p = POINT::default();
+    unsafe { GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == hwnd(h) }
+}
 /// Take the keyboard.
 pub fn focus(h: isize) {
     unsafe {

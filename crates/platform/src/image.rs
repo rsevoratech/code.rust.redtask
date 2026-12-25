@@ -253,3 +253,102 @@ mod tests {
         assert_eq!(p.shrink(4, 4).bgra, vec![100; 64]);
     }
 }
+
+/// How round the corners of a tile are, as a part of its side.
+const ROUND: f32 = 0.235;
+/// The side of a square that looks as large as a circle of the same width as the whole picture.
+const TILE: f32 = 0.886;
+
+/// Icons as a set: without empty margins, all of them equally heavy to the eye, and full square tiles with round corners.
+/// Nothing is scaled here, only cut and padded, so they stay as sharp as they were.
+pub fn neat(p: Pixels) -> Pixels {
+    let (w, h) = (p.w as usize, p.h as usize);
+    let alpha = |x: usize, y: usize| p.bgra[(y * w + x) * 4 + 3];
+    let seen = |x: usize, y: usize| alpha(x, y) > 24;
+    let cols: Vec<usize> = (0..w).filter(|x| (0..h).any(|y| seen(*x, y))).collect();
+    let rows: Vec<usize> = (0..h).filter(|y| (0..w).any(|x| seen(x, *y))).collect();
+    let (Some(x0), Some(x1), Some(y0), Some(y1)) = (cols.first(), cols.last(), rows.first(), rows.last()) else { return p };
+    let (x0, y0, cw, ch) = (*x0, *y0, x1 - x0 + 1, y1 - y0 + 1);
+    let side = cw.max(ch);
+    if side < 8 {
+        return p;
+    }
+    // How much of the square around it is filled: all of it by a tile, three quarters by a circle.
+    let sum: u64 = (y0..y0 + ch).flat_map(|y| (x0..x0 + cw).map(move |x| (x, y))).map(|(x, y)| alpha(x, y) as u64).sum();
+    let filled = sum as f32 / 255.0 / (side * side) as f32;
+    let part = (std::f32::consts::FRAC_PI_4 / filled.max(0.01)).sqrt().clamp(TILE, 1.0);
+    // A tile is square, and solid right into its corners. What has corners of its own keeps them.
+    let e = side / 32;
+    let solid = |x: usize, y: usize| alpha(x0 + x, y0 + y) > 235;
+    let tile = cw.abs_diff(ch) * 16 <= side && [(e, e), (cw - 1 - e, e), (e, ch - 1 - e), (cw - 1 - e, ch - 1 - e)].iter().all(|(x, y)| solid(*x, *y)) && filled > 0.93;
+
+    // The same parity as what goes into it, so that it is exactly in the middle.
+    let n = ((side as f32 / part).round() as usize).max(side);
+    let n = n + (n - side) % 2;
+    let (left, top) = ((n - cw) / 2, (n - ch) / 2);
+    let mut out = vec![0u8; n * n * 4];
+    let (hw, hh) = (cw as f32 / 2.0, ch as f32 / 2.0);
+    let r = side as f32 * ROUND;
+    for y in 0..ch {
+        for x in 0..cw {
+            let from = ((y0 + y) * w + x0 + x) * 4;
+            let to = ((top + y) * n + left + x) * 4;
+            let mut k = 1.0f32;
+            if tile {
+                // How far outside of the rounded shape the middle of this pixel is.
+                let (dx, dy) = ((x as f32 + 0.5 - hw).abs() - (hw - r), (y as f32 + 0.5 - hh).abs() - (hh - r));
+                if dx > 0.0 && dy > 0.0 {
+                    k = (r - dx.hypot(dy) + 0.5).clamp(0.0, 1.0);
+                }
+            }
+            for i in 0..4 {
+                out[to + i] = (p.bgra[from + i] as f32 * k).round() as u8;
+            }
+        }
+    }
+    Pixels { w: n as u32, h: n as u32, bgra: out }
+}
+
+#[cfg(test)]
+mod neat_tests {
+    use super::*;
+    /// A picture of `n` pixels a side, solid wherever `f` says so.
+    fn drawn(n: usize, f: impl Fn(f32, f32) -> bool) -> Pixels {
+        let bgra = (0..n * n).flat_map(|i| if f((i % n) as f32 + 0.5, (i / n) as f32 + 0.5) { [40, 80, 200, 255] } else { [0; 4] }).collect();
+        Pixels { w: n as u32, h: n as u32, bgra }
+    }
+    fn alpha(p: &Pixels, x: u32, y: u32) -> u8 {
+        p.bgra[((y * p.w + x) * 4 + 3) as usize]
+    }
+    /// Its width, as a part of the picture.
+    fn width(p: &Pixels) -> f32 {
+        (0..p.w).filter(|x| (0..p.h).any(|y| alpha(p, *x, y) > 128)).count() as f32 / p.w as f32
+    }
+    #[test]
+    fn tiles_get_round_corners_and_the_weight_of_a_circle() {
+        let tile = neat(drawn(64, |_, _| true));
+        let edge = (tile.w - 64) / 2;
+        assert_eq!((alpha(&tile, edge, edge), alpha(&tile, edge + 3, edge + 3)), (0, 0));
+        assert_eq!((alpha(&tile, tile.w / 2, edge), alpha(&tile, tile.w / 2, tile.h / 2)), (255, 255));
+        let circle = neat(drawn(64, |x, y| (x - 32.0).hypot(y - 32.0) < 32.0));
+        assert!((width(&tile) - TILE).abs() < 0.02 && width(&circle) > 0.97, "{} {}", width(&tile), width(&circle));
+    }
+    #[test]
+    fn margins_make_no_difference() {
+        let tile = neat(drawn(64, |x, y| (10.0..50.0).contains(&x) && (12.0..52.0).contains(&y)));
+        assert!((width(&tile) - TILE).abs() < 0.03, "{}", width(&tile));
+        assert_eq!(alpha(&tile, tile.w / 2, tile.h / 2), 255);
+    }
+    #[test]
+    fn other_shapes_keep_their_corners() {
+        // A folder: wider than high, with square corners.
+        let folder = neat(drawn(64, |_, y| (10.0..54.0).contains(&y)));
+        assert_eq!((alpha(&folder, 0, folder.h / 2 - 21), width(&folder)), (255, 1.0));
+        // Corners of its own.
+        let own = drawn(64, |x, y| !(x < 6.0 && y < 6.0));
+        assert_eq!(neat(own).bgra.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count(), 64 * 64 - 36);
+        // Nothing to see at all.
+        let none = drawn(16, |_, _| false);
+        assert_eq!(neat(none.clone()), none);
+    }
+}
