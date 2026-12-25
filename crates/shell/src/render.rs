@@ -506,7 +506,12 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.active = 21;
     st.attention.insert(61);
-    st.switch = st.wins.iter().map(|w| w.hwnd).collect();
+    let tab = |title: &str, on| os::tabs::Tab { title: title.into(), on };
+    if let Some(w) = st.wins.iter().find(|w| w.aumid == "Notes").map(|w| w.hwnd) {
+        st.tabs.insert(w, vec![tab("Trip to the lakes", true), tab("Weather for the weekend", false), tab("How to pack a tent that is still wet", false)]);
+    }
+    st.switch = st.wins.iter().map(|w| Goal::window(w.hwnd)).collect();
+    st.switch.extend(st.other_tabs());
     st.selected = 1;
     let mut cover = vec![];
     for y in 0..96u32 {

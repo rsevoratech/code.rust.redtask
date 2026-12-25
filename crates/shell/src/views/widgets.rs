@@ -13,6 +13,9 @@ const PAD: f32 = 18.0;
 const TOP: usize = 6;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
+/// The list of tabs under the pictures: as wide as that at least, and so much for each.
+const TABS_W: f32 = 340.0;
+const TAB_H: f32 = 32.0;
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
@@ -20,8 +23,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
             let n = windows(st, id).len().max(1);
-            let cols = n.min(4) as f32;
-            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0).min(max))
+            let (w, h) = (n.min(4) as f32 * 236.0 + 20.0, n.div_ceil(4) as f32 * 176.0 + 20.0);
+            match tabs(st, id).len() {
+                0 => (w, h.min(max)),
+                t => (w.max(TABS_W), (h + t as f32 * TAB_H + 4.0).min(max)),
+            }
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -43,6 +49,16 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
 
 fn windows<'s>(st: &'s State, id: &str) -> Vec<&'s Win> {
     st.wins.iter().filter(|w| st.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect()
+}
+/// Every tab of these windows, unless all of them are showing already.
+fn tabs<'s>(st: &'s State, id: &str) -> Vec<(isize, usize, &'s smooth_platform::tabs::Tab)> {
+    let all = windows(st, id);
+    let v: Vec<_> = all.iter().flat_map(|w| st.tabs.get(&w.hwnd).into_iter().flatten().enumerate().map(|(i, t)| (w.hwnd, i, t))).collect();
+    if v.iter().any(|t| !t.2.on) {
+        v
+    } else {
+        vec![]
+    }
 }
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
@@ -470,6 +486,18 @@ fn app_windows(ui: &mut Ui, id: &str) {
         }
         ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
         preview(ui, w, r, true);
+    }
+    let (area, top) = (ui.p.area(), 13.0 + list.len().max(1).div_ceil(4) as f32 * 176.0);
+    for (k, (win, i, t)) in tabs(st, id).into_iter().enumerate() {
+        let r = rect(area.x + 10.0, top + k as f32 * TAB_H, area.w - 20.0, TAB_H - 2.0);
+        if r.bottom() > area.h - 6.0 {
+            break;
+        }
+        ui.spot(r, &t.title, 10.0, Act::Page(win, i)).role = Role::Radio(t.on);
+        if t.on {
+            ui.p.fill(rect(r.x + 5.0, r.cy() - 7.0, 3.0, 14.0), 1.5, c.accent);
+        }
+        ui.text(&t.title, rect(r.x + 16.0, r.y, r.w - 26.0, r.h), 12.5, if t.on { 600 } else { 400 }, if t.on { c.text } else { c.dim });
     }
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.

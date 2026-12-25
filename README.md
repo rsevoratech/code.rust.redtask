@@ -7,6 +7,7 @@ changed in December 2026), under the same [GPL 3.0 licence](LICENSE). What is di
 
 - It runs on Windows 10: fonts, icons and glass that exist there, and next to no processor time while idle.
 - The bar has a speaker of its own that mutes and shows the volume; a slider comes out when you point at it.
+- The tabs of Edge are in Alt+Tab, after the windows, and in the preview of its icon.
 - Spotify gets an island while it has a song: cover, title, and the keys to pause and skip.
 - It does not update itself.
 

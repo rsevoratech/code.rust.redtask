@@ -275,8 +275,13 @@ impl App {
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
         // Pointing chooses in the switcher.
-        if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
-            if let Some(i) = self.st.switch.iter().position(|x| x == w).filter(|i| *i != self.st.selected) {
+        let goal = match spot.as_ref().map(|s| &s.act) {
+            Some(Act::Window(w)) => Some(Goal::window(*w)),
+            Some(Act::Page(win, tab)) => Some(Goal { win: *win, tab: Some(*tab) }),
+            _ => None,
+        };
+        if let (Some(What::Switcher), Some(g)) = (self.panel(), goal) {
+            if let Some(i) = self.st.switch.iter().position(|x| *x == g).filter(|i| *i != self.st.selected) {
                 self.st.selected = i;
                 self.dirty |= topic::VIEW;
             }
@@ -1039,7 +1044,8 @@ impl App {
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
                     self.windows();
-                    self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    self.switch_all = self.st.wins.iter().map(|w| Goal::window(w.hwnd)).collect();
+                    self.ask_tabs();
                     self.st.switch = self.switch_all.clone();
                     self.st.selected = 0;
                     self.st.drafts.remove(&Field::Filter);
@@ -1052,8 +1058,8 @@ impl App {
             Key::SwitchDone => {
                 let to = self.st.switch.get(self.st.selected).copied();
                 self.end_switch();
-                if let Some(h) = to {
-                    wins::activate(h);
+                if let Some(g) = to {
+                    self.visit(g);
                 }
             }
         }
@@ -1087,10 +1093,11 @@ impl App {
             VK_RIGHT => return self.choose(1),
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
             VK_DELETE => {
-                if let Some(h) = self.st.switch.get(self.st.selected).copied() {
+                // A tab is closed in the browser: from here it would take the whole window with it.
+                if let Some(Goal { win: h, tab: None }) = self.st.switch.get(self.st.selected).copied() {
                     wins::close(h);
-                    self.st.switch.retain(|x| *x != h);
-                    self.switch_all.retain(|x| *x != h);
+                    self.st.switch.retain(|x| x.win != h);
+                    self.switch_all.retain(|x| x.win != h);
                     self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
                     self.dirty |= topic::VIEW;
                 }
@@ -1128,16 +1135,35 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
-    fn filter_switcher(&mut self) {
-        let q = self.st.draft(Field::Filter).trim().to_string();
+    /// Tabs come after the windows, so nobody who only goes back and forth between two of those meets them.
+    pub fn tabs_to_switch(&mut self) {
+        if self.switch_all.is_empty() {
+            return;
+        }
+        let chosen = self.st.switch.get(self.st.selected).copied();
+        self.switch_all.retain(|g| g.tab.is_none());
+        let tabs = self.st.other_tabs();
+        self.switch_all.extend(tabs);
+        self.st.switch = self.to_switch();
+        self.st.selected = chosen.and_then(|g| self.st.switch.iter().position(|x| *x == g)).unwrap_or(0);
+        self.dirty |= topic::VIEW;
+    }
+    /// What fits the words typed so far. Without any only the first few tabs: the rest would make everything tiny.
+    fn to_switch(&self) -> Vec<Goal> {
+        const TABS: usize = 8;
         let st = &self.st;
-        let fits = |h: &isize| {
-            let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) else { return false };
-            let app = st.owner.get(h).map(|o| st.app_name(o)).unwrap_or_default();
-            q.is_empty() || smooth_core::search::score(&q, &app).max(smooth_core::search::score(&q, &w.title)).is_some()
+        let q = st.draft(Field::Filter).trim();
+        let fits = |g: &Goal| {
+            let Some(title) = st.goal_title(*g) else { return false };
+            let app = st.owner.get(&g.win).map(|o| st.app_name(o)).unwrap_or_default();
+            q.is_empty() || smooth_core::search::score(q, &app).max(smooth_core::search::score(q, title)).is_some()
         };
-        let v: Vec<isize> = self.switch_all.iter().filter(|h| fits(h)).copied().collect();
-        self.st.switch = v;
+        let (tabs, mut all): (Vec<Goal>, Vec<Goal>) = self.switch_all.iter().copied().filter(fits).partition(|g| g.tab.is_some());
+        all.extend(tabs.into_iter().take(if q.is_empty() { TABS } else { usize::MAX }));
+        all
+    }
+    fn filter_switcher(&mut self) {
+        self.st.switch = self.to_switch();
         self.st.selected = 0;
         self.dirty |= topic::VIEW | topic::EDIT;
         if self.waiting(Tick::Switcher) {

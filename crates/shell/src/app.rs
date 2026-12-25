@@ -21,7 +21,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, keys, media, net, notify, power, tabs, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -119,6 +119,7 @@ pub struct Services {
     pub media: Sender<media::Cmd>,
     /// Once there is an island for it.
     pub spotify: Option<Sender<media::Cmd>>,
+    pub tabs: Sender<tabs::Cmd>,
     pub net: Sender<net::Cmd>,
     pub notes: Sender<notify::Cmd>,
     pub light: Sender<power::Cmd>,
@@ -194,7 +195,7 @@ pub struct App {
     pub tray_click: Option<(usize, Instant)>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
-    pub switch_all: Vec<isize>,
+    pub switch_all: Vec<Goal>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -254,6 +255,7 @@ impl App {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), None),
             spotify: None,
+            tabs: tabs::start(link.post(Msg::Tabs)),
             net: net::start(link.post(Msg::Net)),
             notes: notify::start(link.post(Msg::Notes)),
             light: power::brightness(link.post(Msg::Screens)),
@@ -854,6 +856,11 @@ impl App {
                 follow_cover(&mut st.cover, t.as_ref());
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+            }
+            Msg::Tabs(t) => {
+                st.tabs = t;
+                self.dirty |= topic::APPS;
+                self.tabs_to_switch();
             }
             Msg::Spotify(t) => {
                 follow_cover(&mut st.spotify_cover, t.as_ref());
@@ -1506,13 +1513,35 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.prepare_tabs(&what);
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
         self.dirty |= topic::VIEW;
     }
+    /// The windows of a browser are shown together with their tabs.
+    fn prepare_tabs(&self, w: &What) {
+        if matches!(w, What::Windows(_)) {
+            self.ask_tabs();
+        }
+    }
+    /// Ask every browser for its tabs. The answer takes a few hundredths of a second.
+    pub fn ask_tabs(&self) {
+        let all: Vec<isize> = self.st.wins.iter().filter(|w| tabs::has_tabs(&w.exe)).map(|w| w.hwnd).collect();
+        if !all.is_empty() {
+            let _ = self.to.tabs.send(tabs::Cmd::Look(all));
+        }
+    }
+    /// To a window, and to a tab of it.
+    pub fn visit(&mut self, g: Goal) {
+        if let (Some(i), Some(title)) = (g.tab, self.st.goal_title(g)) {
+            let _ = self.to.tabs.send(tabs::Cmd::Show(g.win, i, title.to_string()));
+        }
+        wins::activate(g.win);
+    }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
+        self.prepare_tabs(w);
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {

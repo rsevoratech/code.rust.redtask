@@ -121,6 +121,10 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::Page(win, tab) => {
+                self.close(false);
+                self.visit(Goal { win, tab: Some(tab) });
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.after(Tick::Windows, 200);

@@ -20,6 +20,18 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// Where Alt+Tab can go: a window, or one of the tabs in it that are not showing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Goal {
+    pub win: isize,
+    pub tab: Option<usize>,
+}
+impl Goal {
+    pub fn window(win: isize) -> Goal {
+        Goal { win, tab: None }
+    }
+}
+
 /// The picture of a song, ready to be drawn, and the colour that goes with it.
 pub type Cover = (Arc<Pixels>, Rc<Bitmap>, Option<Color>);
 
@@ -162,6 +174,8 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    /// A tab of that window.
+    Page(isize, usize),
     CloseWindow(isize),
     Media(os::media::Cmd),
     Spotify(os::media::Cmd),
@@ -345,6 +359,8 @@ pub struct State {
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
+    /// What the windows of a browser had open when they were last asked.
+    pub tabs: os::tabs::Tabs,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     pub names: HashMap<String, String>,
@@ -417,7 +433,7 @@ pub struct State {
     pub selected: usize,
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
-    pub switch: Vec<isize>,
+    pub switch: Vec<Goal>,
     pub monitor: isize,
     pub claude_ready: bool,
     pub autostart: bool,
@@ -436,6 +452,7 @@ impl State {
             user: String::new(),
             apps: vec![],
             wins: vec![],
+            tabs: Default::default(),
             owner: Default::default(),
             names: Default::default(),
             active: 0,
@@ -581,6 +598,18 @@ impl State {
         } else {
             Pill::Idle
         }
+    }
+    /// What it says on a window or on a tab.
+    pub fn goal_title(&self, g: Goal) -> Option<&str> {
+        match g.tab {
+            Some(i) => self.tabs.get(&g.win)?.get(i).map(|t| t.title.as_str()),
+            None => self.wins.iter().find(|w| w.hwnd == g.win).map(|w| w.title.as_str()),
+        }
+    }
+    /// The tabs that are not showing, window by window.
+    pub fn other_tabs(&self) -> Vec<Goal> {
+        let of = |w: &os::wins::Win| self.tabs.get(&w.hwnd).into_iter().flatten().enumerate().filter(|(_, t)| !t.on).map(|(i, _)| Goal { win: w.hwnd, tab: Some(i) }).collect::<Vec<_>>();
+        self.wins.iter().flat_map(of).collect()
     }
     /// Spotify as the bar knows it.
     pub fn spotify_app(&self) -> String {

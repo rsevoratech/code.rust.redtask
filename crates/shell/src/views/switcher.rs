@@ -47,15 +47,16 @@ pub fn draw(ui: &mut Ui) {
     }
     let (cols, w, h) = grid(st.switch.len(), ui.ctx);
     let left = a.cx() - cols as f32 * w / 2.0;
-    for (i, hwnd) in st.switch.iter().enumerate() {
-        let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
-        let id = st.owner.get(hwnd).cloned().unwrap_or_default();
+    for (i, goal) in st.switch.iter().enumerate() {
+        let Some(win) = st.wins.iter().find(|x| x.hwnd == goal.win) else { continue };
+        let Some(title) = st.goal_title(*goal) else { continue };
+        let id = st.owner.get(&goal.win).cloned().unwrap_or_default();
         let r = rect(left + (i % cols) as f32 * w, a.y + (i / cols) as f32 * h, w, h).inset(4.0, 4.0);
         let on = i == st.selected;
         if on {
             ui.out.ring = Some((r, 16.0));
         }
-        let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
+        let s = ui.spot(r, title, 16.0, goal.tab.map_or(Act::Window(goal.win), |t| Act::Page(goal.win, t)));
         s.role = Role::Radio(on);
         s.glow = None;
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
@@ -64,13 +65,14 @@ pub fn draw(ui: &mut Ui) {
         if i < 9 {
             ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
         }
-        ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+        ui.text(title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
         let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
         ui.p.fill(shot, 11.0, c.card);
-        if win.minimized {
+        // Of a tab that is not showing there is no picture.
+        if win.minimized || goal.tab.is_some() {
             ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
         } else {
-            ui.out.thumbs.push((*hwnd, shot));
+            ui.out.thumbs.push((goal.win, shot));
         }
     }
 }
@@ -88,6 +90,24 @@ mod tests {
                 assert!(tw > 40.0, "{n} on {w}x{h}: {tw}");
             }
         }
+    }
+
+    #[test]
+    fn a_tab_that_shows_is_its_window() {
+        use smooth_platform::{tabs::Tab, wins::Win};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let mut st = State::new(Default::default(), look);
+        let tab = |title: &str, on| Tab { title: title.into(), on };
+        for (hwnd, title) in [(1, "Notes"), (2, "News - Edge")] {
+            st.wins.push(Win { hwnd, title: title.into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: 1 });
+        }
+        st.tabs.insert(2, vec![tab("Mail", false), tab("News", true), tab("Maps", false)]);
+        // Of a window that has been closed since.
+        st.tabs.insert(3, vec![tab("Gone", false)]);
+        let other = st.other_tabs();
+        assert_eq!(other, [Goal { win: 2, tab: Some(0) }, Goal { win: 2, tab: Some(2) }]);
+        assert_eq!((st.goal_title(other[1]), st.goal_title(Goal::window(1))), (Some("Maps"), Some("Notes")));
+        assert_eq!((st.goal_title(Goal { win: 2, tab: Some(9) }), st.goal_title(Goal::window(3))), (None, None));
     }
 
     #[test]
