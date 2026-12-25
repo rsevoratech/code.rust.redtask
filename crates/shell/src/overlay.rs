@@ -230,7 +230,7 @@ impl Overlay {
         if st.pal.dark {
             1.0
         } else {
-            0.55
+            0.6
         }
     }
     /// Pixels of the window as units of the interface.
