@@ -238,6 +238,7 @@ impl App {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
+        self.point_switcher(n, hit);
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
             self.slider();
@@ -274,19 +275,25 @@ impl App {
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
-        // Pointing chooses in the switcher.
-        let goal = match spot.as_ref().map(|s| &s.act) {
-            Some(Act::Window(w)) => Some(Goal::window(*w)),
-            Some(Act::Page(win, tab)) => Some(Goal { win: *win, tab: Some(*tab) }),
-            _ => None,
-        };
-        if let (Some(What::Switcher), Some(g)) = (self.panel(), goal) {
-            if let Some(i) = self.st.switch.iter().position(|x| *x == g).filter(|i| *i != self.st.selected) {
-                self.st.selected = i;
-                self.dirty |= topic::VIEW;
-            }
-        }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
+    }
+    /// Pointing chooses in the switcher, but only a pointer that moves: Windows also reports one that just lies there
+    /// when something appears or changes its place below it, and that must not undo what the keys have chosen.
+    fn point_switcher(&mut self, n: usize, hit: Option<(isize, Slot, Option<Place>)>) {
+        let (x, y) = (self.last.0 - self.switch_from.0, self.last.1 - self.switch_from.1);
+        if self.panel() != Some(&What::Switcher) || x.abs() + y.abs() < 6 {
+            return;
+        }
+        self.switch_from = self.last;
+        let goal = match hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| &s.act) {
+            Some(Act::Window(w)) => Goal::window(*w),
+            Some(Act::Page(win, tab)) => Goal { win: *win, tab: Some(*tab) },
+            _ => return,
+        };
+        if let Some(i) = self.st.switch.iter().position(|x| *x == goal).filter(|i| *i != self.st.selected) {
+            self.st.selected = i;
+            self.dirty |= topic::VIEW;
+        }
     }
 
     /// Windows does not always say that the pointer has left, for one when it left with a button down that was then let go
@@ -1048,6 +1055,8 @@ impl App {
                     self.ask_tabs();
                     self.st.switch = self.switch_all.clone();
                     self.st.selected = 0;
+                    self.last = util::cursor();
+                    self.switch_from = self.last;
                     self.st.drafts.remove(&Field::Filter);
                     // A quick press switches at once, without showing anything.
                     self.after(Tick::Switcher, 90);
@@ -1144,26 +1153,13 @@ impl App {
         self.switch_all.retain(|g| g.tab.is_none());
         let tabs = self.st.other_tabs();
         self.switch_all.extend(tabs);
-        self.st.switch = self.to_switch();
-        self.st.selected = chosen.and_then(|g| self.st.switch.iter().position(|x| *x == g)).unwrap_or(0);
+        self.st.switch = crate::views::switcher::fitting(&self.st, &self.switch_all);
+        let near = self.st.selected.min(self.st.switch.len().saturating_sub(1));
+        self.st.selected = chosen.and_then(|g| self.st.switch.iter().position(|x| *x == g)).unwrap_or(near);
         self.dirty |= topic::VIEW;
     }
-    /// What fits the words typed so far. Without any only the first few tabs: the rest would make everything tiny.
-    fn to_switch(&self) -> Vec<Goal> {
-        const TABS: usize = 8;
-        let st = &self.st;
-        let q = st.draft(Field::Filter).trim();
-        let fits = |g: &Goal| {
-            let Some(title) = st.goal_title(*g) else { return false };
-            let app = st.owner.get(&g.win).map(|o| st.app_name(o)).unwrap_or_default();
-            q.is_empty() || smooth_core::search::score(q, &app).max(smooth_core::search::score(q, title)).is_some()
-        };
-        let (tabs, mut all): (Vec<Goal>, Vec<Goal>) = self.switch_all.iter().copied().filter(fits).partition(|g| g.tab.is_some());
-        all.extend(tabs.into_iter().take(if q.is_empty() { TABS } else { usize::MAX }));
-        all
-    }
     fn filter_switcher(&mut self) {
-        self.st.switch = self.to_switch();
+        self.st.switch = crate::views::switcher::fitting(&self.st, &self.switch_all);
         self.st.selected = 0;
         self.dirty |= topic::VIEW | topic::EDIT;
         if self.waiting(Tick::Switcher) {

@@ -139,6 +139,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
+        "bar-spotify" => {
+            st.spotify = None;
+            st.cfg.bar.spotify_always = true;
+            What::Island(Island::Spotify)
+        }
         "care-well" => {
             st.care.needs.clear();
             What::Widget(Island::Care)
@@ -527,7 +532,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.active = 21;
     st.attention.insert(61);
-    let tab = |title: &str, on| os::tabs::Tab { title: title.into(), on };
+    let tab = |title: &str, on| os::tabs::Tab { title: title.into(), on, asleep: title.starts_with("How") };
     if let Some(w) = st.wins.iter().find(|w| w.aumid == "Notes").map(|w| w.hwnd) {
         st.tabs.insert(w, vec![tab("Trip to the lakes", true), tab("Weather for the weekend", false), tab("How to pack a tent that is still wet", false)]);
     }

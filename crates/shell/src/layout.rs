@@ -21,7 +21,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     // It comes out over the finished row: nothing leaves the bar for it.
     let slider = std::mem::take(&mut ctx.slider);
-    let there = |i: &&Island| **i != Island::Spotify || st.spotify.is_some();
+    let there = |i: &&Island| **i != Island::Spotify || st.spotify_shows();
     let mut items: Vec<_> = order.iter().filter(there).map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // The apps take what the others leave.
     let n = st.tasks.len();
@@ -152,11 +152,18 @@ mod tests {
         }
     }
     #[test]
-    fn spotify_has_an_island_only_while_it_has_a_song() {
+    fn spotify_has_an_island_while_it_has_a_song_or_always() {
         let sh = shared();
         let (mut ctx, mut st) = screen(2560.0, 1440.0);
         st.cfg.bar.order = vec![Island::Pill, Island::Apps, Island::Spotify];
         let has = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).iter().any(|i| i.0 == Island::Spotify);
+        assert!(!has(&st, &mut ctx));
+        st.cfg.bar.spotify_always = true;
+        assert!(!has(&st, &mut ctx), "there is no Spotify to open");
+        let task = |id: &str| smooth_core::tasks::Task { id: id.into(), ..Default::default() };
+        st.tasks.push(task("Spotify.exe"));
+        assert!(has(&st, &mut ctx));
+        st.cfg.bar.spotify_always = false;
         assert!(!has(&st, &mut ctx));
         st.spotify = Some(smooth_platform::media::Track {
             app: "Spotify.exe".into(),

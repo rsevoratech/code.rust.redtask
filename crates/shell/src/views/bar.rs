@@ -280,10 +280,32 @@ fn volume(f: &mut Flow, st: &State, slider: f32) {
     f.gap(11.0);
 }
 
+/// Without a song there is nothing to play or skip, only Spotify to open.
+fn spotify_silent(f: &mut Flow, st: &State) {
+    let (c, app) = (f.c, st.spotify_app());
+    f.gap(4.0);
+    let from = f.x;
+    f.gap(3.0);
+    f.add(28.0, |ui, r| ui.picture(&IconRef::App(app.clone()), r.center(28.0, 28.0)));
+    f.gap(9.0);
+    let sub = tr("Nothing playing");
+    let w = f.sh.measure("Spotify", 12.5, 600, None).0.max(f.sh.measure(sub, 11.0, 400, None).0).ceil() + 2.0;
+    f.add(w, |ui, r| {
+        ui.text("Spotify", rect(r.x, 4.0, r.w, 17.0), 12.5, 600, c.text);
+        ui.text(sub, rect(r.x, 20.0, r.w, 15.0), 11.0, 400, c.dim);
+    });
+    f.gap(8.0);
+    let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+    if let Some(ui) = &mut f.ui {
+        ui.spot(r, &format!("Spotify: {sub}"), 12.0, Act::App(app)).alt = Act::Open(What::Menu(Menu::Bar));
+    }
+    f.gap(4.0);
+}
+
 /// What Spotify plays, which opens it, and the keys of a player.
 fn spotify(f: &mut Flow, st: &State) {
     use smooth_platform::media::Cmd;
-    let Some(t) = &st.spotify else { return };
+    let Some(t) = &st.spotify else { return spotify_silent(f, st) };
     let c = f.c;
     f.gap(4.0);
     let from = f.x;

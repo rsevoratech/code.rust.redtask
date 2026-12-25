@@ -202,6 +202,8 @@ pub struct App {
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<Goal>,
+    /// Where the pointer was when it last had a say in what to switch to.
+    pub switch_from: (i32, i32),
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -313,6 +315,7 @@ impl App {
             tray_click: None,
             starting: vec![],
             switch_all: vec![],
+            switch_from: (0, 0),
             pasting: None,
             flight: None,
             shots: Default::default(),

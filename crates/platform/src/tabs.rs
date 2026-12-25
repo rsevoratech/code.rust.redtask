@@ -14,6 +14,8 @@ pub struct Tab {
     pub title: String,
     /// The one that is showing.
     pub on: bool,
+    /// Nobody has used it for so long that the browser has taken it out of memory.
+    pub asleep: bool,
 }
 pub type Tabs = HashMap<isize, Vec<Tab>>;
 
@@ -28,6 +30,22 @@ pub enum Cmd {
 /// A browser that is known to say what tabs it has.
 pub fn has_tabs(exe: &str) -> bool {
     exe.rsplit(['\\', '/']).next().is_some_and(|n| n.eq_ignore_ascii_case("msedge.exe"))
+}
+
+/// Edge says more than the title: `News - Discarded - Memory usage - 36.8 MB`. What it has added in another language stays.
+fn read(name: &str) -> (&str, bool) {
+    const ASLEEP: [&str; 2] = ["Discarded", "Sleeping"];
+    const MORE: [&str; 5] = ["Pinned", "Audio playing", "Audio muted", "Memory usage", "High memory usage"];
+    let (mut title, mut asleep) = (name, false);
+    while let Some((rest, last)) = title.rsplit_once(" - ") {
+        let size = last.starts_with(|c: char| c.is_ascii_digit()) && last.ends_with('B') && MORE[3..].iter().any(|m| rest.ends_with(&format!(" - {m}")));
+        if !size && !MORE.contains(&last) && !ASLEEP.contains(&last) {
+            break;
+        }
+        asleep |= ASLEEP.contains(&last);
+        title = rest;
+    }
+    (title, asleep)
 }
 
 /// Which tab is meant, now that some may have come, gone or moved since the list was made.
@@ -85,7 +103,9 @@ impl Asker {
     fn tab(e: &IUIAutomationElement) -> Tab {
         unsafe {
             let on = e.GetCachedPropertyValue(UIA_SelectionItemIsSelectedPropertyId).ok().and_then(|v| bool::try_from(&v).ok());
-            Tab { title: e.CachedName().map(|n| n.to_string()).unwrap_or_default(), on: on.unwrap_or(false) }
+            let name = e.CachedName().map(|n| n.to_string()).unwrap_or_default();
+            let (title, asleep) = read(&name);
+            Tab { title: title.into(), on: on.unwrap_or(false), asleep }
         }
     }
     fn look(&mut self, all: &[isize]) -> Tabs {
@@ -125,7 +145,7 @@ mod tests {
     use super::*;
     #[test]
     fn the_tab_that_was_meant_is_found_again() {
-        let tabs = |s: &str| s.chars().map(|c| Tab { title: c.to_string(), on: false }).collect::<Vec<_>>();
+        let tabs = |s: &str| s.chars().map(|c| Tab { title: c.to_string(), ..Default::default() }).collect::<Vec<_>>();
         assert_eq!(find(&tabs("abc"), 1, "b"), Some(1));
         // One before it was closed.
         assert_eq!(find(&tabs("bc"), 1, "b"), Some(0));
@@ -133,6 +153,16 @@ mod tests {
         assert_eq!(find(&tabs("xaxbx"), 3, "x"), Some(2));
         // It is gone: rather nothing than another one.
         assert_eq!((find(&tabs("ac"), 1, "b"), find(&[], 0, "b")), (None, None));
+    }
+    #[test]
+    fn only_the_title_is_shown() {
+        assert_eq!(read("News - The Paper - Discarded - Memory usage - 36.8 MB"), ("News - The Paper", true));
+        assert_eq!(read("Song - Audio playing - High memory usage - 1.2 GB"), ("Song", false));
+        assert_eq!((read("Mail - Pinned"), read("Mail - Pinned - Sleeping")), (("Mail", false), ("Mail", true)));
+        // These belong to the title.
+        for t in ["", "Mail", "A - B", "Disk - 36.8 MB", "Sleeping", "Why memory is Discarded", "Sleeping - a guide"] {
+            assert_eq!(read(t), (t, false));
+        }
     }
     #[test]
     fn only_edge_is_asked() {

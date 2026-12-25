@@ -499,7 +499,19 @@ fn app_windows(ui: &mut Ui, id: &str) {
         if t.on {
             ui.p.fill(rect(r.x + 5.0, r.cy() - 7.0, 3.0, 14.0), 1.5, c.accent);
         }
-        ui.text(&t.title, rect(r.x + 16.0, r.y, r.w - 26.0, r.h), 12.5, if t.on { 600 } else { 400 }, if t.on { c.text } else { c.dim });
+        ui.text(
+            &t.title,
+            rect(r.x + 16.0, r.y, r.w - 26.0, r.h),
+            12.5,
+            if t.on { 600 } else { 400 },
+            if t.on {
+                c.text
+            } else if t.asleep {
+                c.faint
+            } else {
+                c.dim
+            },
+        );
     }
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.

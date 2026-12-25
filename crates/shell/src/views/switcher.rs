@@ -23,6 +23,23 @@ fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
     (cols, most, most / 1.6 + HEAD)
 }
 
+/// What fits the words typed so far. Without any only the first few tabs that are awake: the rest would make everything tiny.
+pub fn fitting(st: &State, all: &[Goal]) -> Vec<Goal> {
+    const TABS: usize = 8;
+    let q = st.draft(Field::Filter).trim();
+    let fits = |g: &Goal| {
+        let Some(title) = st.goal_title(*g) else { return false };
+        if q.is_empty() {
+            return !st.asleep(*g);
+        }
+        let app = st.owner.get(&g.win).map(|o| st.app_name(o)).unwrap_or_default();
+        smooth_core::search::score(q, &app).max(smooth_core::search::score(q, title)).is_some()
+    };
+    let (tabs, mut all): (Vec<Goal>, Vec<Goal>) = all.iter().copied().filter(fits).partition(|g| g.tab.is_some());
+    all.extend(tabs.into_iter().take(if q.is_empty() { TABS } else { usize::MAX }));
+    all
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = st.switch.len();
     let filter = if st.draft(Field::Filter).is_empty() { 0.0 } else { 40.0 };
@@ -97,7 +114,7 @@ mod tests {
         use smooth_platform::{tabs::Tab, wins::Win};
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
         let mut st = State::new(Default::default(), look);
-        let tab = |title: &str, on| Tab { title: title.into(), on };
+        let tab = |title: &str, on| Tab { title: title.into(), on, asleep: title == "Maps" };
         for (hwnd, title) in [(1, "Notes"), (2, "News - Edge")] {
             st.wins.push(Win { hwnd, title: title.into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: 1 });
         }
@@ -108,6 +125,11 @@ mod tests {
         assert_eq!(other, [Goal { win: 2, tab: Some(0) }, Goal { win: 2, tab: Some(2) }]);
         assert_eq!((st.goal_title(other[1]), st.goal_title(Goal::window(1))), (Some("Maps"), Some("Notes")));
         assert_eq!((st.goal_title(Goal { win: 2, tab: Some(9) }), st.goal_title(Goal::window(3))), (None, None));
+        // One that sleeps is not in the way, but it is found.
+        let all = [Goal::window(1), other[0], other[1], Goal::window(2)];
+        assert_eq!(fitting(&st, &all), [Goal::window(1), Goal::window(2), other[0]]);
+        st.drafts.entry(Field::Filter).or_default().insert("maps");
+        assert_eq!(fitting(&st, &all), [other[1]]);
     }
 
     #[test]

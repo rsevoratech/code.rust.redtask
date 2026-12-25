@@ -651,6 +651,10 @@ impl State {
             None => self.wins.iter().find(|w| w.hwnd == g.win).map(|w| w.title.as_str()),
         }
     }
+    /// Is it a tab that the browser has put to sleep?
+    pub fn asleep(&self, g: Goal) -> bool {
+        g.tab.and_then(|i| self.tabs.get(&g.win)?.get(i)).is_some_and(|t| t.asleep)
+    }
     /// The tabs that are not showing, window by window.
     pub fn other_tabs(&self) -> Vec<Goal> {
         let of = |w: &os::wins::Win| self.tabs.get(&w.hwnd).into_iter().flatten().enumerate().filter(|(_, t)| !t.on).map(|(i, _)| Goal { win: w.hwnd, tab: Some(i) }).collect::<Vec<_>>();
@@ -661,6 +665,10 @@ impl State {
         let ids = self.tasks.iter().map(|t| &t.id).chain(self.apps.iter().map(|a| &a.id));
         let own = ids.into_iter().find(|i| os::media::is(i, os::media::SPOTIFY));
         own.or(self.spotify.as_ref().map(|t| &t.app)).cloned().unwrap_or_default()
+    }
+    /// Has it an island now? Without a song only if that is wanted, and if there is a Spotify to open.
+    pub fn spotify_shows(&self) -> bool {
+        self.spotify.is_some() || self.cfg.bar.spotify_always && !self.spotify_app().is_empty()
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {

@@ -252,6 +252,9 @@ fn rows(l: &mut List, p: Page) {
                 let on = cfg.bar.order.contains(&i);
                 let when = if i == Island::Spotify { tr("Shows while Spotify has a song") } else { "" };
                 l.switch(island_name(i), when, on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                if i == Island::Spotify && on {
+                    l.toggle(tr("Always show Spotify"), tr("Also while nothing is playing; a click opens it"), cfg.bar.spotify_always, |c| c.bar.spotify_always ^= true);
+                }
             }
             l.section(tr("Apps"));
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
