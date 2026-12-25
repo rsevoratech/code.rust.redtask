@@ -618,9 +618,15 @@ impl Overlay {
         let _ = self.lens.follow((x - left) * self.scale);
     }
 
-    pub fn levels(&self, v: &[f32; 5], time: Duration) {
+    pub fn levels(&self, v: &[f32; 5]) {
         for (_, s) in &self.bar {
-            s.page.levels(v, time);
+            s.page.levels(v);
+        }
+    }
+    /// The music is over: the bars lie down.
+    pub fn calm(&self) {
+        for (_, s) in &self.bar {
+            s.page.calm();
         }
     }
     pub fn has_wave(&self) -> bool {

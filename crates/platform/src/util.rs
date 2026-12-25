@@ -35,7 +35,7 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
-/// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
+/// `%LOCALAPPDATA%\Red Task`, or `SMOOTH_HOME` for tests and portable use.
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("SMOOTH_HOME") {
         return p.into();
@@ -279,6 +279,32 @@ pub fn sha256(b: &[u8]) -> String {
     let ok = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut sum) }.is_ok();
     sum.iter().filter(|_| ok).map(|b| format!("{b:02x}")).collect()
 }
+/// Encrypted by Windows for this user on this computer; `None` if it cannot.
+pub fn lock(b: &[u8]) -> Option<Vec<u8>> {
+    vault(b, true)
+}
+/// What `lock` was given; `None` if somebody else locked it, or it is damaged.
+pub fn unlock(b: &[u8]) -> Option<Vec<u8>> {
+    vault(b, false)
+}
+fn vault(b: &[u8], shut: bool) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    let from = CRYPT_INTEGER_BLOB { cbData: b.len().try_into().ok()?, pbData: b.as_ptr() as _ };
+    let mut to = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        let done = if shut {
+            CryptProtectData(&from, PCWSTR::null(), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to)
+        } else {
+            CryptUnprotectData(&from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to)
+        };
+        if done.is_err() || to.pbData.is_null() {
+            return None;
+        }
+        let v = std::slice::from_raw_parts(to.pbData, to.cbData as usize).to_vec();
+        LocalFree(Some(HLOCAL(to.pbData as _)));
+        Some(v)
+    }
+}
 pub fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -371,5 +397,14 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn locked_and_unlocked() {
+        let secret = b"what was copied";
+        let mut b = super::lock(secret).unwrap();
+        assert!(!b.windows(4).any(|w| w == b"what"));
+        assert_eq!(super::unlock(&b).as_deref(), Some(&secret[..]));
+        *b.last_mut().unwrap() ^= 1;
+        assert_eq!((super::unlock(&b), super::unlock(b"{}"), super::unlock(b"")), (None, None, None));
     }
 }

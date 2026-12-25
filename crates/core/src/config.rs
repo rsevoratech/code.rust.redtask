@@ -171,6 +171,8 @@ pub struct Look {
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
+    /// Bars in the pill that move with the music.
+    pub wave: bool,
     pub album_colour: bool,
 }
 
@@ -311,6 +313,7 @@ impl Default for Look {
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
+            wave: true,
             album_colour: true,
         }
     }

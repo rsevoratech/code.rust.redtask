@@ -15,12 +15,47 @@ use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
-use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
+use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
+use smooth_core::store;
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, wins};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+/// The list on the disk. People copy passwords and private things, so Windows encrypts it for this user: another
+/// account, or somebody with a copy of the file, cannot read it.
+const LIST: &str = "stash.dat";
+/// Where it was until December 2026, for anybody to read.
+const PLAIN: &str = "stash.json";
+
+pub fn keep(dir: &Path, s: &Stash) -> std::io::Result<()> {
+    // Not written is better than written for anybody to read. It is tried again later.
+    let b = util::lock(&serde_json::to_vec(s)?).ok_or_else(|| std::io::Error::other("Windows does not encrypt"))?;
+    store::write_atomic(&dir.join(LIST), &b)
+}
+pub fn recall(dir: &Path) -> Stash {
+    let (list, plain) = (dir.join(LIST), dir.join(PLAIN));
+    let locked = |b: Vec<u8>| util::unlock(&b).and_then(|b| serde_json::from_slice::<Stash>(&b).ok());
+    let age = |p: &Path| p.metadata().and_then(|m| m.modified()).ok();
+    // The plain one is the newer one the first time, and after somebody went back to an older version for a while.
+    let first = age(&plain) > age(&list);
+    for old in [first, !first] {
+        let path = if old { &plain } else { &list };
+        let Some(b) = store::bytes(path) else { continue };
+        let Some(s) = (if old { serde_json::from_slice(&b).ok() } else { locked(b) }) else {
+            let _ = std::fs::rename(path, path.with_extension("bad"));
+            continue;
+        };
+        // The plain file goes only when the other one can be read back.
+        if !old || keep(dir, &s).is_ok() && store::bytes(&list).and_then(locked).as_ref() == Some(&s) {
+            let _ = std::fs::remove_file(&plain);
+        }
+        return s;
+    }
+    Stash::default()
+}
 
 /// On its way to where the user was writing.
 pub struct Pasting {
@@ -490,5 +525,50 @@ impl App {
             }
         }
         self.aside();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_is_locked_on_the_disk() {
+        let dir = std::env::temp_dir().join(format!("redtask-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (list, plain, bad) = (dir.join(LIST), dir.join(PLAIN), dir.join("stash.bad"));
+        let with = |t: &str| {
+            let mut s = Stash::default();
+            s.push(StashKind::Text(t.into()), 7, None);
+            s
+        };
+        assert_eq!(recall(&dir), Stash::default());
+
+        // From an older version: read, locked, and the plain one is gone.
+        store::save(&plain, &with("my secret")).unwrap();
+        assert_eq!(recall(&dir), with("my secret"));
+        assert!(!plain.exists() && !std::fs::read(&list).unwrap().windows(6).any(|w| w == b"secret"));
+        assert_eq!(recall(&dir), with("my secret"), "and again without it");
+
+        keep(&dir, &with("newer")).unwrap();
+        let later = |p: &Path, s| std::fs::File::options().write(true).open(p).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(s)).unwrap();
+        // Left over from a move that was cut off.
+        store::save(&plain, &with("older")).unwrap();
+        later(&list, 60);
+        assert_eq!((recall(&dir), plain.exists()), (with("newer"), false));
+        // An older version was used for a while.
+        store::save(&plain, &with("from there")).unwrap();
+        later(&plain, 120);
+        assert_eq!((recall(&dir), plain.exists()), (with("from there"), false));
+
+        // What cannot be read is put aside, and the other one counts.
+        std::fs::write(&plain, "{oops").unwrap();
+        later(&plain, 180);
+        assert_eq!((recall(&dir), plain.exists(), bad.exists()), (with("from there"), false, true));
+        std::fs::remove_file(&bad).unwrap();
+        std::fs::write(&list, "damaged").unwrap();
+        assert_eq!((recall(&dir), list.exists(), bad.exists()), (Stash::default(), false, true));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1,13 +1,14 @@
 //! Small things that move on top of painted content. The compositor runs all of them; once
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
-use crate::glass::{fade, go, put, run, span, ui_color};
+use crate::glass::{fade, go, put, run, span, ui_color, TIDY};
 use crate::painter::TextStyle;
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use windows::core::*;
 use windows::UI::Composition::*;
@@ -123,6 +124,10 @@ pub struct Wave {
     pub visual: ShapeVisual,
     props: CompositionPropertySet,
     shapes: Vec<CompositionSpriteShape>,
+    tall: f32,
+    shown: Cell<[f32; 5]>,
+    /// The last change was an animation, which may still be at it.
+    gliding: Cell<bool>,
 }
 const BAR: [&HSTRING; 5] = [h!("a"), h!("b"), h!("c"), h!("d"), h!("e")];
 
@@ -151,7 +156,7 @@ impl Wave {
             visual.Shapes()?.Append(&s)?;
             shapes.push(s);
         }
-        let w = Wave { visual, props, shapes };
+        let w = Wave { visual, props, shapes, tall: r.h, shown: Default::default(), gliding: Default::default() };
         w.color(gfx, col)?;
         Ok(w)
     }
@@ -159,12 +164,36 @@ impl Wave {
         let b = gfx.compositor.CreateColorBrushWithColor(ui_color(col))?;
         self.shapes.iter().try_for_each(|s| s.SetFillBrush(&b))
     }
-    /// Loudness of each bar, 0–1; it is reached in `time`.
-    pub fn set(&self, levels: &[f32; 5], time: Duration) -> Result<()> {
+    /// Loudness of each bar, 0–1, many times a second.
+    pub fn set(&self, levels: &[f32; 5]) -> Result<()> {
+        // Nobody sees less than half a pixel.
+        let steps = self.tall.max(1.0) * 2.0;
+        let to = levels.map(|v| (v.clamp(0.0, 1.0) * steps).round() / steps);
+        if !TIDY.load(Relaxed) {
+            return self.glide(&to, Duration::from_millis(60));
+        }
+        // Windows 10 wakes this thread for every frame of an animation, and once more when it ends. Going there at once
+        // costs a fraction of that, and at this pace looks the same.
+        let (was, still) = (self.shown.replace(to), self.gliding.replace(false));
+        for (i, n) in BAR.iter().enumerate() {
+            if still {
+                self.props.StopAnimation(n)?;
+            }
+            if still || was[i] != to[i] {
+                self.props.InsertScalar(n, to[i])?;
+            }
+        }
+        Ok(())
+    }
+    /// Loudness of each bar, reached in `time`.
+    pub fn glide(&self, levels: &[f32; 5], time: Duration) -> Result<()> {
         let c = self.props.Compositor()?;
-        for (n, v) in BAR.iter().zip(levels) {
+        let even = c.CreateLinearEasingFunction()?;
+        let was = self.shown.replace(*levels);
+        self.gliding.set(true);
+        for (i, n) in BAR.iter().enumerate().filter(|(i, _)| was[*i] != levels[*i]) {
             let a = c.CreateScalarKeyFrameAnimation()?;
-            a.InsertKeyFrameWithEasingFunction(1.0, v.clamp(0.0, 1.0), &c.CreateLinearEasingFunction()?)?;
+            a.InsertKeyFrameWithEasingFunction(1.0, levels[i], &even)?;
             a.SetDuration(span(time))?;
             run(&self.props, n, &a)?;
         }

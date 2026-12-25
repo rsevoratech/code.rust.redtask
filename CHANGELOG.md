@@ -1,7 +1,7 @@
 # Changes
 
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
-those who use Smooth: what they will notice, in plain words.
+those who use the program: what they will notice, in plain words. Everything up to 0.4.1 was written for Smooth, which Red Task comes from.
 
 ## 0.4.1
 

@@ -591,9 +591,14 @@ impl Page {
         Ok(())
     }
 
-    pub fn levels(&self, v: &[f32; 5], time: Duration) {
+    pub fn levels(&self, v: &[f32; 5]) {
         if let Some(w) = &self.wave {
-            let _ = w.2.set(v, time);
+            let _ = w.2.set(v);
+        }
+    }
+    pub fn calm(&self) {
+        if let Some(w) = &self.wave {
+            let _ = w.2.glide(&[0.0; 5], Duration::from_millis(250));
         }
     }
     pub fn has_wave(&self) -> bool {

@@ -12,19 +12,19 @@ changed in December 2026), under the same [GPL 3.0 licence](LICENSE). What is di
 - It does not update itself.
 
 It has been tried on one computer: Windows 10 build 19045, two screens at 100 % and 125 %. The program is `RedTask.exe`, and its data is in
-`%LOCALAPPDATA%\Red Task`. What follows is the text of Smooth, so it says "Smooth" where Red Task is meant.
+`%LOCALAPPDATA%\Red Task`. The pictures, the film and most of the text below come from Smooth.
 
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
+<h1 align="center">Red Task</h1>
+<p align="center">A shell for Windows 10 and 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
-Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
+Red Task takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
 > **State: 0.4, early.** It runs, and it is careful with your taskbar, but it has been used on very few computers so
-> far. `smooth --try` starts it next to the normal taskbar and changes nothing.
+> far. `RedTask --try` starts it next to the normal taskbar and changes nothing.
 
 ## What it does
 
@@ -103,8 +103,8 @@ To show the bar on the main monitor alone, turn off *Settings → Bar → On eve
 Replacing a part of the system is only acceptable if it can never leave you without one.
 
 - What the taskbar was like is written down **before** it is hidden.
-- A second, tiny process waits for the first. When Smooth quits, crashes or is killed, even together with its process tree, that one
-  puts the taskbar back. After a crash it also starts Smooth again, unless it had been running for less than a minute.
+- A second, tiny process waits for the first. When Red Task quits, crashes or is killed, even together with its process tree, that one
+  puts the taskbar back. After a crash it also starts Red Task again, unless it had been running for less than a minute.
 - No system file is touched, nothing is injected into other programs, no administrator rights are needed.
 - If all else fails: `RedTask --restore`.
 
@@ -124,18 +124,15 @@ Visual Studio C++ build tools, and run `cargo build --release`; the program is t
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Red Task`; `config.toml` can be edited by hand.
 
-Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
+Needs Windows 10 or 11 on x64. Red Task has run on Windows 10 build 19045, with `--try` and in place of the taskbar; Smooth, which it
+comes from, on Windows 11 build 26300. On Windows 10 the glass is made of the wallpaper, and the fonts are Segoe UI and Segoe MDL2 Assets.
 
-This copy is changed to run on Windows 10 as well. It has run there (build 19045) with `--try` and in place of the taskbar. The glass is made of the
-wallpaper, the fonts are Segoe UI and Segoe MDL2 Assets, and the updates from inside are off.
-
-**Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with a running timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+**Updates** are off. The code for them is there, but it looks at the releases of Smooth, and one of those would take the support for
+Windows 10 away. For a new version, build it and run `RedTask.exe --install` again: it takes the place of the one before.
 
 ## What it costs
 
-Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
+Measured by the authors of Smooth: release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
 
 | | |
 |---|---|
@@ -151,21 +148,20 @@ time at rest comes from reading the load for the islands every two seconds, and 
 
 ## Privacy
 
-There is no telemetry and no account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
-day Smooth asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
-else talks to the network only once you switch it on:
+There is no telemetry and no account. It does not look for new versions either. These talk to the network, and only once you switch them on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
 
-Login codes are found by looking at notifications on your computer, and stay there. The clipboard list, pictures included, is
-a folder on your computer and nothing else. It can be switched off, and leaves out what password managers mark as private. AI plan limits come from files T3 Code and Codex keep on your computer and from the
-status line of Claude Code, which you can connect in the settings; Smooth never signs in anywhere for them. The pictures of
+Login codes are found by looking at notifications on your computer, and stay there. The clipboard list stays
+on your computer too. Windows encrypts it for your account, so another account, or somebody with a copy of the file, cannot read it; a program you run
+yourself still could. Copied pictures are ordinary files next to it, because other programs open them when you drag or paste them. The list can be
+switched off, and leaves out what password managers mark as private. AI plan limits come from files T3 Code and Codex keep on your computer and from the
+status line of Claude Code, which you can connect in the settings; Red Task never signs in anywhere for them. The pictures of
 people in notifications come from the list of notifications Windows keeps.
 
 ## Limits from anywhere
@@ -212,4 +208,4 @@ The film and the banner above are code too: see [`film`](film).
 The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under
 MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
 
-Smooth is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.
+Red Task is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.

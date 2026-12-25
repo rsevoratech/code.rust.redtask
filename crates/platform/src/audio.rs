@@ -372,7 +372,8 @@ fn capture(me: u32, post: &Post<[f32; BANDS]>) -> Result<()> {
         let mut out = [0f32; BANDS];
         let mut quiet = 0;
         while LISTENING.load(Relaxed) == me {
-            std::thread::sleep(Duration::from_millis(33));
+            // As often as a film shows a picture.
+            std::thread::sleep(Duration::from_millis(40));
             let mut any = false;
             while cap.GetNextPacketSize()? > 0 {
                 let (mut p, mut n, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
@@ -389,7 +390,7 @@ fn capture(me: u32, post: &Post<[f32; BANDS]>) -> Result<()> {
             let now = if any { bands(&ring, at, rate) } else { [0.0; BANDS] };
             for (o, n) in out.iter_mut().zip(now) {
                 // Up at once, down gently.
-                *o = if n > *o { *o + (n - *o) * 0.65 } else { *o * 0.80 + n * 0.20 };
+                *o = if n > *o { *o + (n - *o) * 0.72 } else { *o * 0.76 + n * 0.24 };
             }
             quiet = if out.iter().all(|v| *v < 0.01) { quiet + 1 } else { 0 };
             if quiet < 4 {

@@ -254,7 +254,7 @@ impl App {
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
-        st.stash = store::load(&file("stash.json"));
+        st.stash = crate::clips::recall(&util::data_dir());
         st.screen = store::load(&file("screen.json"));
         st.care.diary = store::load(&file("care.json"));
         st.battery = power::battery();
@@ -527,7 +527,7 @@ impl App {
             } else {
                 audio::stop_listening();
                 for s in &self.screens {
-                    s.levels(&[0.0; 5], Duration::from_millis(250));
+                    s.calm();
                 }
             }
         }
@@ -891,8 +891,9 @@ impl App {
             }
             Msg::Levels(v) => {
                 st.levels = v;
-                for s in self.screens.iter().filter(|s| s.has_wave()) {
-                    s.levels(&v, Duration::from_millis(60));
+                // What was heard before the music stopped may still be on its way here.
+                for s in self.screens.iter().filter(|s| self.listening && s.has_wave()) {
+                    s.levels(&v);
                 }
             }
             Msg::Sound(s) => {
@@ -2077,7 +2078,7 @@ impl App {
             ok &= store::save(&file("events.json"), &st.own).is_ok();
         }
         if u.stash {
-            ok &= store::save(&file("stash.json"), &st.stash).is_ok();
+            ok &= crate::clips::keep(&util::data_dir(), &st.stash).is_ok();
         }
         if u.screen {
             ok &= store::save(&file("screen.json"), &st.screen).is_ok();

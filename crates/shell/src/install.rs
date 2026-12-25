@@ -1,5 +1,6 @@
 //! Everything written outside the data folder: starting with Windows, the installed copy, and
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
+use crate::guard;
 use crate::win::{call, Call};
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
@@ -55,9 +56,12 @@ fn shortcut() -> PathBuf {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Red Task.lnk")
 }
 
-/// Ask the running copy to leave, and wait until its file is free.
+/// Ask the running copy to leave, and wait until it has, and until its file is free.
 fn stop(file: &Path) -> Done {
-    call(Call::Quit);
+    // It may be a copy from somewhere else. The one started next gives up if that is still there.
+    if let Some(pid) = call(Call::Quit) {
+        guard::ended(pid, Duration::from_secs(10));
+    }
     for _ in 0..60 {
         if !file.exists() || std::fs::OpenOptions::new().write(true).open(file).is_ok() {
             return Ok(());
