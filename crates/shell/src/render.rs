@@ -5,6 +5,7 @@ use crate::ui::*;
 use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::care::{Big, Deed, Diary, Need, Pile, Server};
 use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
@@ -138,6 +139,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
+        "care-well" => {
+            st.care.needs.clear();
+            What::Widget(Island::Care)
+        }
+        "care-ask" => {
+            let top = [(r"claude\edge-profile-4", 3), (r"tests\browser-17", 2), (r"tests\browser-9", 1)].map(|(n, gb)| (n.to_string(), gb << 30)).to_vec();
+            let server = st.care.soon.remove(0).0;
+            st.care.needs = vec![Need::Leftovers { count: 93, bytes: 19 << 30, top }, Need::Server { server, quiet: 5 * 3600 }];
+            What::Widget(Island::Care)
+        }
+        "care-moving" => {
+            st.care.busy = Some(Busy::Moving(0.43));
+            What::Widget(Island::Care)
+        }
         "about" => {
             st.update = new_version(true);
             What::Settings(Page::About)
@@ -172,6 +187,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
+                    "care" => {
+                        let (title, body) = views::care::words(&st.care.needs[1]);
+                        let note = os::notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title, body, at: 0, face: None };
+                        st.toast = Some(Toast { note, until: soon, to: To::Care });
+                    }
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
@@ -439,7 +459,8 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, slider: f32) -> R
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Volume, Island::Status, Island::Pill, Island::Apps, Island::Spotify, Island::Ai, Island::Disk];
+    cfg.bar.order =
+        vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Volume, Island::Status, Island::Pill, Island::Apps, Island::Spotify, Island::Ai, Island::Care, Island::Disk];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -614,6 +635,23 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
     st.found = crate::jobs::Found { t3: Some(2), own: vec![] };
+    let film = |name: &str, gb: u64| Big { path: format!(r"C:\Users\ada\Videos\{name}").into(), bytes: gb * GB, place: "Videos".into() };
+    let server = |id, name: &str| Server { id: (id, 0), tool: "Astro".into(), project: format!(r"D:\projects\{name}"), port: 4321, visitors: 0, memory: 485 << 20, cpu: 0 };
+    st.care = Care {
+        needs: vec![
+            Need::Memory { free: 900 << 20, total: 16 * GB, reserved: 21 * GB, top: vec![("Visual Studio Code".into(), 4 * GB), ("Microsoft Edge".into(), 3 * GB)] },
+            Need::Big { files: vec![film("Harbour at night.mkv", 22), film("Lighthouse.mp4", 12)], bytes: 34 * GB, to: 'D' },
+            Need::Pile(Pile { name: "installer-cache".into(), path: r"C:\Temp\installer-cache".into(), bytes: 6 * GB }),
+        ],
+        soon: vec![(server(1, "garden-blog"), 9000)],
+        diary: Diary {
+            deeds: vec![(utc - 90_000, Deed::Cleaned { kind: smooth_core::care::Kind::Browser, count: 93, bytes: 19 * GB }), (utc - 7300, Deed::Stopped { name: "recipes".into(), memory: 512 << 20 })],
+            ..Default::default()
+        },
+        looked: Some(utc - 240),
+        busy: None,
+        sure: None,
+    };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {

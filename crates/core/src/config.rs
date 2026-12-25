@@ -97,6 +97,7 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    Care,
 }
 
 impl Island {
@@ -104,6 +105,7 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
+        Island::Care,
         Island::Memory,
         Island::Cpu,
         Island::Disk,
@@ -134,6 +136,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub care: Care,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -262,6 +265,21 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Seat>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Care {
+    /// Do what is safe without asking; see `care`.
+    pub by_itself: bool,
+    /// The pill says when something needs the user.
+    pub tell: bool,
+}
+
+impl Default for Care {
+    fn default() -> Self {
+        // Deleting and stopping are asked about until somebody has seen what it finds and allows it.
+        Self { by_itself: false, tell: true }
+    }
+}
 impl Default for General {
     fn default() -> Self {
         Self {
@@ -300,7 +318,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Volume, Status, Pill, Apps, Spotify, Ai],
+            order: vec![Disk, Memory, Cpu, Volume, Status, Pill, Apps, Spotify, Care],
             all_screens: true,
             hide: Hide::Never,
             reserve_space: true,
@@ -389,7 +407,15 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            care: section(&t, "care"),
         };
+        // Written before there was Care, which takes the place of the AI limits. Those are still in the settings.
+        if t.contains_key("bar") && !t.contains_key("care") && !c.bar.order.contains(&Island::Care) {
+            match c.bar.order.iter().position(|i| *i == Island::Ai) {
+                Some(at) => c.bar.order[at] = Island::Care,
+                None => c.bar.order.push(Island::Care),
+            }
+        }
         c.repair();
         c
     }
@@ -446,6 +472,17 @@ mod tests {
     fn limits_count_down_unless_told_otherwise() {
         let ai = |s: &str| Config::parse(s).ai;
         assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
+    }
+    #[test]
+    fn care_takes_the_place_of_the_limits_once() {
+        assert!(!Config::default().care.by_itself && !Config::parse("[care]\ntell = true\n").care.by_itself, "nothing is deleted before somebody allows it");
+        let order = |s: &str| Config::parse(s).bar.order;
+        assert_eq!(order("[bar]\norder = [\"status\", \"ai\", \"pill\", \"apps\"]\n"), [Island::Status, Island::Care, Island::Pill, Island::Apps]);
+        assert_eq!(order("[bar]\norder = [\"status\", \"pill\", \"apps\"]\n").last(), Some(&Island::Care));
+        // From then on the choice is the user's.
+        let mut c = Config::parse("[bar]\norder = [\"status\", \"ai\", \"pill\", \"apps\"]\n");
+        c.bar.order = vec![Island::Status, Island::Pill, Island::Apps, Island::Ai];
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
     fn a_broken_file_is_kept() {

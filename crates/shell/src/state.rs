@@ -1,6 +1,7 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::care::{self, Need};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
@@ -94,13 +95,14 @@ pub enum Page {
     Search,
     Alerts,
     Keys,
+    Care,
     Ai,
     Feeds,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Care, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -229,6 +231,8 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     ClaudeSetup,
+    /// Look after the computer.
+    Care(Chore),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -269,6 +273,44 @@ impl Timer {
     }
 }
 
+/// What Care can be asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Chore {
+    /// Look at everything again.
+    Look,
+    /// Not now: a need by its key.
+    Later(String),
+    /// Leave a server alone until it ends, or end it.
+    Keep(care::Id),
+    Stop(care::Id),
+    /// Somebody wants to delete what tests and programs left behind, and is asked once more.
+    Ask,
+    /// Do it. How many there are, and bytes, as shown.
+    Clean(usize, u64),
+    /// Take the large files to the other drive: how many, bytes, and where.
+    Move(usize, u64, char),
+}
+/// What Care knows and does.
+#[derive(Clone, Debug, Default)]
+pub struct Care {
+    /// Everything at the last look, but not what was put off.
+    pub needs: Vec<Need>,
+    pub soon: Vec<(care::Server, i64)>,
+    pub diary: care::Diary,
+    /// When it last looked, in seconds since 1970.
+    pub looked: Option<i64>,
+    pub busy: Option<Busy>,
+    /// Since when the next click deletes.
+    pub sure: Option<std::time::Instant>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Busy {
+    Looking,
+    Cleaning,
+    /// How far it is, 0–1.
+    Moving(f32),
+}
+
 /// Something the pill says for a few seconds.
 #[derive(Clone, Debug)]
 pub struct Toast {
@@ -284,6 +326,7 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    Care,
 }
 
 /// What is known about new versions.
@@ -414,6 +457,7 @@ pub struct State {
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
+    pub care: Care,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
@@ -498,6 +542,7 @@ impl State {
             found: Default::default(),
             github: vec![],
             update: Update::default(),
+            care: Care::default(),
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],

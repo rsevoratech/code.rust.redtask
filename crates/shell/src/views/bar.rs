@@ -82,7 +82,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
-        s.tip = (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
+        s.tip = (i == Island::Care || i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
@@ -101,6 +101,7 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Care => super::care::summary(st),
         _ => String::new(),
     }
 }
@@ -118,6 +119,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::Care => Act::Open(What::Widget(Island::Care)),
                     },
                 )
             }
@@ -138,6 +140,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Care => w("Care"),
         Island::Status | Island::Apps | Island::Volume | Island::Spotify => None,
     }
 }
@@ -465,6 +468,22 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.text(tr("AI limits"), 12.5, 400, c.dim);
             }
         }
+        Island::Care => {
+            let n = st.care.needs.len();
+            let col = super::care::colour(st);
+            if n == 0 {
+                // Quiet, and round like the rings of the limits, as long as there is nothing to do.
+                f.x = (f.h - 24.0) / 2.0;
+                f.icon(g::HEART, 24.0, col);
+                f.x = f.h;
+                return;
+            }
+            f.gap(4.0);
+            f.icon(g::HEART, 17.0, col);
+            f.gap(8.0);
+            f.text(&n.to_string(), 13.0, 600, c.text);
+            f.gap(4.0);
+        }
         Island::Github => {
             let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);
             f.icon(g::CODE, 14.0, c.dim);
@@ -707,11 +726,12 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(8.0);
         }
         Pill::Toast => {
-            let Some(Toast { note: n, .. }) = &st.toast else { return };
+            let Some(Toast { note: n, to, .. }) = &st.toast else { return };
             f.gap(16.0);
             f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
                 _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
                 Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
+                None if *to == To::Care => ui.p.icon(g::HEART, r, 24.0, super::care::colour(st)),
                 None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
                 None => ui.p.icon(g::BELL, r, 20.0, c.dim),
             });

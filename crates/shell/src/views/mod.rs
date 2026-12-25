@@ -1,5 +1,6 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
+pub mod care;
 pub mod clips;
 pub mod home;
 pub mod menu;
@@ -41,6 +42,7 @@ pub mod topic {
     pub const PILL: u32 = 1 << 21;
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
+    pub const CARE: u32 = 1 << 24;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -80,6 +82,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Volume) => SOUND,
         What::Island(I::Spotify) => MEDIA | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
+        What::Island(I::Care) => CARE,
+        What::Widget(I::Care) => CARE | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,

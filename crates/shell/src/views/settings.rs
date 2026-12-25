@@ -26,6 +26,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
+        Page::Care => (g::HEART, tr("Care")),
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
@@ -182,6 +183,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Care => tr("Care"),
     }
 }
 
@@ -394,6 +396,25 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
+        }
+        Page::Care => {
+            let on = cfg.bar.order.contains(&Island::Care);
+            l.switch(
+                tr("Look after this computer"),
+                tr("The heart on the bar shows how many things need you"),
+                on,
+                Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Care) } else { c.bar.order.push(Island::Care) })),
+            );
+            l.toggle(tr("Clean up by itself"), tr("Off: it shows what it found and asks"), cfg.care.by_itself, |c| c.care.by_itself ^= true);
+            l.toggle(tr("Tell me when something needs me"), tr("Once for each thing, in the pill"), cfg.care.tell, |c| c.care.tell ^= true);
+            l.section(tr("What it can do by itself"));
+            l.note(tr("It deletes browser profiles that automated tests have left in the temp folder, once nothing in them has changed for three days, and .tmp files there after a week."));
+            l.note(tr("It stops development servers such as Astro or Vite when nobody has been connected for eight hours and they have not worked either. What you choose to keep is left alone."));
+            l.section(tr("What it leaves to you"));
+            l.note(tr("Memory or a drive that is nearly full, other old temporary files, and large films, archives and installers that would fit on a slower drive. Files are moved only when you say so, and an original is deleted only after its copy was compared with it."));
+            l.note(tr(
+                "Folders of OneDrive, Dropbox, iCloud and Google Drive are left out. If another program copies one of your folders to a cloud, moving a file out of it can delete it there too.",
+            ));
         }
         Page::Feeds => {
             l.section(tr("Weather"));

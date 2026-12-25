@@ -10,6 +10,7 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::care::{self, Deed, Need};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
@@ -74,6 +75,8 @@ pub enum Tick {
     Github,
     Limits,
     Agents,
+    /// Look after the computer.
+    Care,
     /// Is there a new version?
     Update,
     /// What an update has left behind can go.
@@ -125,6 +128,7 @@ pub struct Services {
     pub light: Sender<power::Cmd>,
     pub stats: Sender<Option<bool>>,
     pub clips: Sender<()>,
+    pub care: Sender<jobs::CareCmd>,
     pub loader: Loader,
 }
 
@@ -135,6 +139,8 @@ pub struct Run {
     pub trial: bool,
     /// Never take the keyboard; for automatic checks.
     pub hands_off: bool,
+    /// Care may delete, stop and move when told to.
+    pub acts: bool,
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
     pub screens: u32,
 }
@@ -248,6 +254,7 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
+        st.care.diary = store::load(&file("care.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -261,6 +268,7 @@ impl App {
             light: power::brightness(link.post(Msg::Screens)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
+            care: jobs::care(&link),
             loader: Loader::new(&link),
         };
         let mut a = App {
@@ -334,6 +342,9 @@ impl App {
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
+        // There is enough to do right after the start of Windows.
+        a.after(Tick::Care, 3 * 60_000);
+        a.let_care();
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
@@ -655,6 +666,14 @@ impl App {
             Tick::Agents => {
                 (self.agents_at, self.st.agents) = (None, None);
                 self.dirty |= topic::APPS | topic::PILL;
+            }
+            Tick::Care => {
+                if self.st.cfg.bar.order.contains(&Island::Care) {
+                    if !self.game {
+                        self.look_after(false);
+                    }
+                    self.after(Tick::Care, care::LOOK as u64 * 1000);
+                }
             }
             Tick::Update => {
                 if UPDATES && self.st.cfg.general.updates && !self.st.update.busy() {
@@ -1024,6 +1043,12 @@ impl App {
                 }
                 self.limits();
             }
+            Msg::Care(r) => self.cared(r),
+            Msg::CareBusy(b) => {
+                st.care.busy = b;
+                self.dirty |= topic::CARE;
+            }
+            Msg::CareRefused => self.say(tr("Windows did not allow it"), ""),
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
                 if st.update.busy() {
@@ -1577,6 +1602,10 @@ impl App {
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Care) => {
+                self.st.care.sure = None;
+                self.look_after(false);
+            }
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -1776,6 +1805,87 @@ impl App {
             (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
         }
     }
+    // Care.
+
+    fn look_after(&self, deep: bool) {
+        let _ = self.to.care.send(jobs::CareCmd::Look { deep });
+    }
+    /// Tell it whether it may act by itself. Automatic checks of the interface must not change anything on the
+    /// computer they run on.
+    fn let_care(&self) {
+        let c = &self.st.cfg;
+        jobs::care_alone(c.care.by_itself && c.bar.order.contains(&Island::Care) && !self.run.hands_off);
+    }
+    pub fn chore(&mut self, c: Chore) {
+        use jobs::CareCmd as C;
+        if !self.run.acts && matches!(c, Chore::Stop(_) | Chore::Clean(..) | Chore::Move(..)) {
+            return;
+        }
+        // A double click has said yes only once.
+        if matches!(c, Chore::Clean(..)) && self.st.care.sure.is_none_or(|t| t.elapsed() < Duration::from_millis(600)) {
+            return;
+        }
+        let _ = self.to.care.send(match c {
+            Chore::Look => return self.look_after(true),
+            Chore::Later(key) => {
+                self.st.care.needs.retain(|n| n.key() != key);
+                self.st.care.diary.put_off(key, util::now());
+                self.dirty |= topic::CARE;
+                let _ = store::save(&file("care.json"), &self.st.care.diary);
+                return;
+            }
+            Chore::Keep(id) => C::Keep(id),
+            Chore::Stop(id) => C::Stop(id),
+            Chore::Ask => {
+                self.st.care.sure = Some(Instant::now());
+                self.dirty |= topic::CARE;
+                return;
+            }
+            Chore::Clean(count, bytes) => C::Clean(count, bytes),
+            Chore::Move(count, bytes, to) => C::Move(count, bytes, to),
+        });
+    }
+    /// What it has seen and done. What needs the user is told once, and what it did only if somebody could miss it.
+    fn cared(&mut self, r: care::Report) {
+        let now = util::now();
+        let watched = matches!(self.panel(), Some(What::Widget(Island::Care)));
+        let may = self.st.cfg.care.tell && !self.quiet() && !self.game;
+        let k = &mut self.st.care;
+        let was = k.diary.clone();
+        k.diary.note(&r.deeds, now);
+        let needs = k.diary.open(r.needs, now);
+        // Something else may be under the pointer now.
+        k.sure = k.sure.filter(|_| needs == k.needs);
+        k.needs = needs;
+        (k.soon, k.looked) = (r.soon, Some(now));
+        // Whoever has the panel open sees it. While somebody wants quiet it is kept for a later look.
+        let news: Vec<Need> = if watched || may { k.diary.news(&k.needs, now).into_iter().cloned().collect() } else { vec![] };
+        if k.diary != was {
+            let _ = store::save(&file("care.json"), &k.diary);
+        }
+        self.dirty |= topic::CARE;
+        if watched || !may {
+            return;
+        }
+        let deed = r.deeds.iter().find(|d| !matches!(d, Deed::Cleaned { .. }));
+        let (title, body) = match (&news[..], deed) {
+            ([n, rest @ ..], _) => {
+                let (title, sub) = crate::views::care::words(n);
+                let more = if rest.is_empty() { String::new() } else { format!(" · {}", tr("and {} more").replace("{}", &rest.len().to_string())) };
+                (title, sub + &more)
+            }
+            ([], Some(d)) => {
+                let more = crate::views::care::remark(d);
+                (crate::views::care::done(d).0, if let Deed::Stopped { .. } = d { tr("Nobody has used it for hours").into() } else { more })
+            }
+            ([], None) => return,
+        };
+        self.say(&title, &body);
+        if let Some(t) = &mut self.st.toast {
+            t.to = To::Care;
+        }
+    }
+
     // New versions.
 
     /// The first moments of this copy. If it is an update, or one that had to be taken back, that is worth a word.
@@ -1926,6 +2036,11 @@ impl App {
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);
         }
+        self.let_care();
+        let cares = |c: &Config| c.bar.order.contains(&Island::Care);
+        if cares(&now) && (!cares(&was) || was.care.by_itself != now.care.by_itself) {
+            self.after(Tick::Care, 0);
+        }
         if now.general.updates && !was.general.updates {
             self.look_for_update();
         }
@@ -1975,6 +2090,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        os::care::halt();
         self.screen_time();
         self.save();
         audio::stop_listening();

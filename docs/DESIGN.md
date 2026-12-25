@@ -217,6 +217,37 @@ Windows gives other programs the words of a notification but not its picture. Th
 `wpndatabase.db`; it is opened read-only, with the SQLite that comes with Windows, and only when there is a new notification. If that ever stops working, the icon of the app
 is shown instead.
 
+## Care
+
+`core/care.rs` decides, `platform/care.rs` looks and does. This is the one thing that polls without being on screen: every ten minutes, a look
+at memory, drives, processes and connections that takes a fraction of a second. Once a day it goes through the temp folder and the personal folders, on a thread in
+Windows' background mode, so everything else on the disk goes first. Without the heart on the bar neither happens, nor during a game.
+
+**By itself** it does two things, and only if the switch is on. It is off at first: then both are asked about, with the largest things to be deleted by name. Leave is asked for again before each single deed, so turning the switch off also stops what is under way.
+
+- It deletes browser profiles in the temp folder. A profile is known by what is in it, never by its name, and only if nothing in it was created or
+  changed for three days. If a part of it could not be read, or time ran out, it counts as used. Before deleting, the folder is renamed:
+  Windows refuses that while a file in it is open. If the work is cut short, the new name says that the rest can go. `.tmp` files directly in the temp
+  folder go after a week. Links are never followed. If the variable for the temp folder names anything not called `Temp` or `Tmp`, nothing is done.
+- It stops development servers after eight hours. A server is a Node.js, Deno, Bun, Python or Ruby process that listens, and whose command line runs one of
+  a dozen known tools out of the `node_modules` of a project: the script itself has to belong to that package, not one of its arguments. “Unused” means that no look saw a connection or more than a trace of work; time asleep does
+  not count, and one page left open in a browser is a connection. Only helpers it started itself go with it: an editor or a
+  browser it has opened belongs to the user. The process is recognised by its number and the moment it started, since Windows gives numbers out again.
+
+There is no freeing of memory. Programs that do that only push it into the page file, from where it has to be fetched again.
+
+**Everything else is asked**, because nobody but the user knows what it is worth. Command lines can hold passwords, so they are read and
+dropped on the spot. Old temporary files of unknown origin are only shown in their folder, never opened.
+
+Large files are moved when the user says so, and only kinds that no program misses. The original is held open the whole time so that nobody can change
+it, the copy is flushed and compared byte by byte with the cache of Windows switched off, and only then is the original deleted, through the same
+handle. Nothing is ever overwritten. The mark that a file came from the internet goes with it, or Windows would stop warning about it; if the other
+drive cannot keep that, the file stays. So do encrypted files, which would be readable for everybody there, programs, and single parts of an archive. Only
+subtitles and checksums go along with their file. The copy may be read by the same people as the original, and drives that cannot tell people apart are not
+offered. Folders that a program has registered with Windows as being in step with a cloud are left out, and those named like one, because moving something away would delete it on every
+other computer. Each move is written down in `care-move.txt` for as long as it takes. If the computer is switched off meanwhile, the next start deletes the half copy, or, should the
+original be gone already, gives the compared copy its name.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its
@@ -260,6 +291,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |
+| `care.json` | what Care did in the last thirty days, what was put off, and what the pill has mentioned |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json` | the last plan limits Claude Code reported |
@@ -271,11 +303,11 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-care`, `care-well`, `care-ask`, `care-moving`, `pill-care`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
-- `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
+- `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard, and Care only looks. With `SMOOTH_TEST=act` it also deletes, stops and moves when its buttons are pressed: only for a temp folder and a home of its own.
 - `cargo run -p smooth-platform --example probe -- <part>` prints what the platform layer sees.
 
 ## Left out on purpose

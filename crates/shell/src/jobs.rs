@@ -1,5 +1,7 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
+use crate::state::Busy;
 use smooth_core::agents::Agent;
+use smooth_core::care::{self, Deed, Health, Storage, Watch};
 use smooth_core::color::Color;
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
@@ -61,6 +63,10 @@ pub enum Msg {
     Fetched(f32),
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
+    /// What Care has seen and done, and what is keeping it busy.
+    Care(care::Report),
+    CareBusy(Option<Busy>),
+    CareRefused,
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
@@ -206,6 +212,159 @@ pub fn stats(link: &Link) -> Sender<Option<bool>> {
             }
             let now = s.sample();
             link.send(Msg::Stats(now, top.map(|m| s.top(6, m))));
+        }
+    });
+    tx
+}
+
+/// Care may act by itself. Asked again right before each deed, because the user can take it back at any time.
+static ALONE: AtomicBool = AtomicBool::new(false);
+pub fn care_alone(may: bool) {
+    ALONE.store(may, SeqCst);
+}
+/// What Care is asked to do.
+pub enum CareCmd {
+    /// `deep`: look through the files too, even if that was done today.
+    Look {
+        deep: bool,
+    },
+    Keep(care::Id),
+    Stop(care::Id),
+    /// How many there are and how large they are, as the user was told. Anything else is not what was agreed to.
+    Clean(usize, u64),
+    Move(usize, u64, char),
+    /// What came of a longer piece of work.
+    Done(Box<Work>),
+}
+#[derive(Default)]
+pub struct Work {
+    found: Option<Storage>,
+    /// Of what was to be deleted.
+    left: Vec<care::Leftover>,
+    deeds: Vec<Deed>,
+}
+/// Looks after the computer. Quick looks happen here; whatever goes through files has a thread of its own, so
+/// that nobody waits for it, and there is never more than one of those.
+pub fn care(link: &Link) -> Sender<CareCmd> {
+    let (tx, rx) = channel::<CareCmd>();
+    let (link, back) = (link.clone(), tx.clone());
+    thread("care", move || {
+        let (mut w, mut h, mut s) = (Watch::default(), Health::default(), Storage::default());
+        let (mut busy, mut deep_at) = (false, None::<Instant>);
+        let may = || ALONE.load(SeqCst);
+        os::care::settle();
+        while let Ok(cmd) = rx.recv() {
+            let mut deeds = vec![];
+            let looks = matches!(cmd, CareCmd::Look { .. });
+            let work = |busy: &mut bool, what: Busy, f: Box<dyn FnOnce(&Link) -> Work + Send>| {
+                *busy = true;
+                link.send(Msg::CareBusy(Some(what)));
+                let (link, done) = (link.clone(), back.clone());
+                // Folders in folders in folders need a large stack. Only what is used of it takes up memory.
+                let r = std::thread::Builder::new().name("care files".into()).stack_size(16 << 20).spawn(move || {
+                    // Whatever happens, somebody waits for an answer.
+                    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&link))).unwrap_or_default();
+                    let _ = done.send(CareCmd::Done(Box::new(answer)));
+                });
+                if r.is_err() {
+                    let _ = back.send(CareCmd::Done(Box::default()));
+                }
+            };
+            match cmd {
+                CareCmd::Look { deep } => {
+                    h = os::care::health();
+                    w.look(&h, os::util::now());
+                    for v in w.done(&h).into_iter().map(|v| v.id).collect::<Vec<_>>() {
+                        if !may() {
+                            break;
+                        }
+                        match os::care::stop(v, true) {
+                            Some(d) => deeds.push(d),
+                            // Somebody has just come, or Windows does not allow it.
+                            None => w.keep(v),
+                        }
+                    }
+                    if !busy && (deep || deep_at.is_none_or(|t| t.elapsed().as_secs() > 86_400)) {
+                        deep_at = Some(Instant::now());
+                        let before = s.clone();
+                        work(
+                            &mut busy,
+                            Busy::Looking,
+                            Box::new(move |_| {
+                                let _behind = os::care::Behind::everything();
+                                Work { found: Some(os::care::storage(&before)), ..Default::default() }
+                            }),
+                        );
+                    }
+                }
+                CareCmd::Keep(id) => w.keep(id),
+                CareCmd::Stop(id) => match os::care::stop(id, false) {
+                    Some(d) => deeds.push(d),
+                    None => link.send(Msg::CareRefused),
+                },
+                CareCmd::Clean(count, bytes) if !busy && (count, bytes) == (s.leftovers.len(), s.leftovers.iter().map(|l| l.bytes).sum()) => {
+                    let all = std::mem::take(&mut s.leftovers);
+                    work(
+                        &mut busy,
+                        Busy::Cleaning,
+                        Box::new(move |link| {
+                            let (deeds, left) = os::care::clean(&all, &|| true);
+                            if deeds.is_empty() {
+                                link.send(Msg::CareRefused);
+                            }
+                            Work { left, deeds, ..Default::default() }
+                        }),
+                    );
+                }
+                CareCmd::Move(count, bytes, there) if !busy => {
+                    let same = |(files, to): &(Vec<care::Big>, char)| (files.len(), files.iter().map(|f| f.bytes).sum(), *to) == (count, bytes, there);
+                    if let Some((files, to)) = care::large(&h, &s).filter(same) {
+                        work(
+                            &mut busy,
+                            Busy::Moving(0.0),
+                            Box::new(move |link| {
+                                let last = std::cell::Cell::new(0.0);
+                                let d = os::care::carry(&files, to, &|v| {
+                                    if v - last.get() >= 0.01 {
+                                        last.set(v);
+                                        link.send(Msg::CareBusy(Some(Busy::Moving(v))));
+                                    }
+                                });
+                                Work { deeds: vec![d], ..Default::default() }
+                            }),
+                        );
+                    }
+                }
+                // Not what was shown any more. The report that follows shows what there is.
+                CareCmd::Clean(..) | CareCmd::Move(..) => {}
+                CareCmd::Done(done) => {
+                    busy = false;
+                    link.send(Msg::CareBusy(None));
+                    s = done.found.unwrap_or(s);
+                    s.leftovers.extend(done.left);
+                    // What was moved is not there any more.
+                    s.big.retain(|b| b.path.exists());
+                    deeds = done.deeds;
+                }
+            }
+            if !busy && may() && !s.leftovers.is_empty() {
+                let all = std::mem::take(&mut s.leftovers);
+                work(
+                    &mut busy,
+                    Busy::Cleaning,
+                    Box::new(move |_| {
+                        let _behind = os::care::Behind::everything();
+                        let (deeds, left) = os::care::clean(&all, &|| ALONE.load(SeqCst));
+                        // What is in use has to wait for the next thorough look, or this would never end.
+                        Work { left: if ALONE.load(SeqCst) { vec![] } else { left }, deeds, ..Default::default() }
+                    }),
+                );
+            }
+            // Something has changed since, or some time has passed.
+            if !looks || !deeds.is_empty() {
+                h = os::care::health();
+            }
+            link.send(Msg::Care(care::Report { deeds, ..care::report(&h, &w, &s, may()) }));
         }
     });
     tx

@@ -28,8 +28,8 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 ## What it does
 
-**The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
-activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
+**The bar** has one island per thing: apps, date and weather, care of the computer, memory, processor, disks, network, AI plan
+limits, GitHub activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
 previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
 screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
@@ -53,6 +53,12 @@ Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you w
 closer look and draw on it. If you do nothing, it goes away by itself, and is in the list if you need it later.
 
 ![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
+
+**The heart** on the bar is green while the computer is well, and shows a number when something needs you: memory or a drive that is
+nearly full, old temporary files, large films that would fit on a slower drive. Click it to deal with them. The pill says it too, once
+for each. Browser profiles that automated tests left in the temp folder and development servers nobody uses are shown the same way, and nothing is
+deleted or stopped before you say so. *Settings → Care* has a switch that lets it do these two by itself, and one for the whole thing. The panel
+lists everything that was done.
 
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
