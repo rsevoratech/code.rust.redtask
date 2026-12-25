@@ -107,6 +107,8 @@ pub struct Shown {
     pub picker: Option<Panel>,
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
+    /// The screen on which the volume slider is out.
+    pub slider: Option<isize>,
     pub cargo: Option<Cargo>,
 }
 
@@ -187,7 +189,7 @@ impl Overlay {
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
-            ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
+            ctx: Ctx { apps: 0, slider: 0.0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
             scale,
             show,
@@ -288,6 +290,7 @@ impl Overlay {
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
+        self.ctx.slider = if shown.slider == Some(self.m.id) { views::bar::SLIDER } else { 0.0 };
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
         if self.alone {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
@@ -317,7 +320,8 @@ impl Overlay {
                     // Growing swings a little, going back does not.
                     let spring = match panel {
                         _ if held || unseen => None,
-                        None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
+                        // The slider pushes its neighbours along, so all of them go at the same pace.
+                        None if *i == Island::Volume || r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
                     s.update(&cx, &what, *r, dirty, spring)?;
@@ -335,7 +339,9 @@ impl Overlay {
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    // The speaker stays put while the slider comes out beside it.
+                    let hold = if *i == Island::Volume { (0.0, edge.1) } else { edge };
+                    let s = Surface::new(&cx, &self.style, size, &what, *r, hold)?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {

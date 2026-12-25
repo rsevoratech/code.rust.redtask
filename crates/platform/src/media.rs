@@ -69,6 +69,13 @@ pub enum Cmd {
 }
 
 const TICKS: f64 = 1e7;
+pub const SPOTIFY: &str = "spotify";
+
+/// Does this id of an app belong to the one called `who`? The same program has another id from the Store than from its
+/// maker: `SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify` and `Spotify.exe`.
+pub fn is(id: &str, who: &str) -> bool {
+    id.to_lowercase().contains(who)
+}
 
 fn cover(r: &IRandomAccessStreamReference) -> Option<Pixels> {
     let s = r.OpenReadAsync().ok()?.join().ok()?;
@@ -139,7 +146,8 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
     })
 }
 
-pub fn start(post: Post<Option<Track>>) -> Sender<Cmd> {
+/// `only`: nothing but the app with this in its id, whoever else plays something. In small letters.
+pub fn start(post: Post<Option<Track>>, only: Option<&'static str>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("media", move || {
@@ -160,14 +168,15 @@ pub fn start(post: Post<Option<Track>>) -> Sender<Cmd> {
         let mut last: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
         loop {
-            let all: Vec<Session> = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
             let name = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
+            let mut all: Vec<Session> = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
+            all.retain(|s| only.is_none_or(|o| is(&name(s), o)));
             if cmd == Cmd::Other && all.len() > 1 {
                 let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
                 picked = Some(name(&all[(at + 1) % all.len()]));
             }
             if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
+                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| if only.is_some() { all.first().cloned() } else { m.GetCurrentSession().ok() });
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
@@ -217,4 +226,14 @@ pub fn start(post: Post<Option<Track>>) -> Sender<Cmd> {
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn spotify_is_known_from_either_source() {
+        assert!(is("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", SPOTIFY) && is("Spotify.exe", SPOTIFY));
+        assert!(!is("MSEdge", SPOTIFY) && !is("", SPOTIFY));
+    }
 }

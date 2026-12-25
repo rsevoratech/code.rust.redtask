@@ -177,6 +177,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
         Island::Volume => tr("Volume"),
+        Island::Spotify => "Spotify",
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
@@ -247,7 +248,8 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Drag islands along the bar to arrange them."));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed()) {
                 let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                let when = if i == Island::Spotify { tr("Shows while Spotify has a song") } else { "" };
+                l.switch(island_name(i), when, on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
             l.section(tr("Apps"));
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);

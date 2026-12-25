@@ -22,7 +22,7 @@ fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
 fn brightness_never_controls_a_different_screen() {
     let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
     let mut st = State::new(Default::default(), look);
-    let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let ctx = Ctx { apps: 10, slider: 0.0, monitor: 1, w: 1920.0, h: 1080.0 };
     st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5 });
     assert!(brightness(&st, ctx).is_none());
     st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3 });
@@ -160,7 +160,10 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
         a.cut_top(10.0);
     }
-    ui.slider(a.cut_top(38.0), if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+    let r = a.cut_top(38.0);
+    ui.slider(r, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+    // The speaker on it is what everybody clicks to mute.
+    ui.spot(rect(r.x, r.y, r.h, r.h), if st.sound.muted { tr("Unmute") } else { tr("Mute") }, r.h / 2.0, Act::Mute);
     a.cut_top(10.0);
 
     let focus = st.timer.as_ref().is_some_and(|t| t.focus);

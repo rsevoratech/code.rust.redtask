@@ -61,6 +61,8 @@ pub enum Tick {
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
+    /// The volume slider comes out, or goes back in.
+    Slider,
     Apps,
     Files,
     Towns,
@@ -113,6 +115,8 @@ struct Passing {
 pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
+    /// Once there is an island for it.
+    pub spotify: Option<Sender<media::Cmd>>,
     pub net: Sender<net::Cmd>,
     pub notes: Sender<notify::Cmd>,
     pub light: Sender<power::Cmd>,
@@ -213,6 +217,17 @@ pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
 }
 
+/// Make the picture of a song, unless it is still the same one.
+fn follow_cover(old: &mut Option<Cover>, t: Option<&media::Track>) {
+    let new = t.and_then(|t| t.cover.as_ref());
+    if let (Some(a), Some(b)) = (&old, new) {
+        if std::sync::Arc::ptr_eq(&a.0, b) {
+            return;
+        }
+    }
+    *old = new.map(|p| (p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), smooth_core::color::accent(&p.rgba())));
+}
+
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
@@ -235,7 +250,8 @@ impl App {
         st.autostart = crate::install::autostart();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
-            media: media::start(link.post(Msg::Track)),
+            media: media::start(link.post(Msg::Track), None),
+            spotify: None,
             net: net::start(link.post(Msg::Net)),
             notes: notify::start(link.post(Msg::Notes)),
             light: power::brightness(link.post(Msg::Screens)),
@@ -465,6 +481,9 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
+        if self.to.spotify.is_none() && self.st.cfg.bar.order.contains(&Island::Spotify) {
+            self.to.spotify = Some(media::start(self.link.post(Msg::Spotify), Some(media::SPOTIFY)));
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -568,6 +587,10 @@ impl App {
             }
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
+            Tick::Slider => {
+                self.shown.slider = self.slider_wanted();
+                self.dirty |= topic::SOUND;
+            }
             Tick::Apps => {
                 self.apps_at = None;
                 self.refresh_apps();
@@ -825,17 +848,13 @@ impl App {
         match m {
             Msg::Key(k) => self.key(k),
             Msg::Track(t) => {
-                let new = t.as_ref().and_then(|t| t.cover.clone());
-                match new {
-                    Some(p) => {
-                        if !st.cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, &p)) {
-                            let tint = smooth_core::color::accent(&p.rgba());
-                            st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
-                        }
-                    }
-                    None => st.cover = None,
-                }
+                follow_cover(&mut st.cover, t.as_ref());
                 st.track = t;
+                self.dirty |= topic::MEDIA;
+            }
+            Msg::Spotify(t) => {
+                follow_cover(&mut st.spotify_cover, t.as_ref());
+                st.spotify = t;
                 self.dirty |= topic::MEDIA;
             }
             Msg::Levels(v) => {
@@ -1927,6 +1946,7 @@ impl App {
         self.screen_time();
         self.save();
         audio::stop_listening();
+        let _ = self.to.audio.send(audio::Cmd::Leave);
         keys::stop();
         tray::stop();
         self.screens.clear();

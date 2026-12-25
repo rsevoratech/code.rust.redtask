@@ -1,7 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
-use crate::overlay::{Cargo, Panel, Side, Slot};
+use crate::overlay::{in_the_middle, Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
 use crate::ui::Role;
@@ -128,7 +128,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.still() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -136,6 +136,14 @@ impl App {
                         self.feel(n, Slot::Bar(i), place, None);
                         self.grab = Grab::Island(i);
                         self.drag_island(n, i, x);
+                    }
+                    // The speaker lies on the slider: whoever pulls at it means that one.
+                    (_, None) if far > TAKE_DRAG && !matches!(slot, Slot::Bar(Island::Volume)) && self.under(n, *slot, *px, *py).is_some() => {
+                        let (slot, place) = (*slot, *place);
+                        let Some((s, r)) = self.under(n, slot, *px, *py) else { return };
+                        self.feel(n, slot, place, None);
+                        self.slide(&s, r, true, x);
+                        self.grab = Grab::Slide(s, r, true);
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
@@ -168,6 +176,20 @@ impl App {
             }
             Grab::Window => {}
         }
+    }
+
+    /// Does the bar stay as it is, so that islands can be arranged? A panel that grows out of it moves them about. The
+    /// settings do not, and that is where people read that it can be done.
+    fn still(&self) -> bool {
+        self.shown.panel.as_ref().is_none_or(|p| in_the_middle(&p.what))
+    }
+    /// The volume slider under the button that mutes, if there is one at this point.
+    fn under(&self, n: usize, slot: Slot, x: f32, y: f32) -> Option<(Slide, Rect)> {
+        let f = self.screens[n].surface(slot)?;
+        let (lx, ly) = (x - f.rect.x, y - f.rect.y);
+        let mut here = f.page.out.spots.iter().filter(|s| s.r.contains(lx, ly));
+        let slide = here.clone().find(|s| matches!(s.act, Act::Slide(Slide::Volume)))?;
+        here.any(|s| matches!(s.act, Act::Mute)).then(|| (Slide::Volume, slide.r.offset(f.rect.x, f.rect.y)))
     }
 
     /// The window on the pointer follows it, and where it would go is marked.
@@ -218,12 +240,14 @@ impl App {
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
+            self.slider();
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
             }
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        self.slider();
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
@@ -255,6 +279,26 @@ impl App {
             }
         }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
+    }
+
+    /// On which screen the volume slider belongs next to the speaker: where the pointer is on that island, or is
+    /// dragging the slider, wherever it has got to.
+    pub fn slider_wanted(&self) -> Option<isize> {
+        match (&self.grab, self.hover) {
+            (Grab::Slide(Slide::Volume, ..), _) => self.shown.slider,
+            (Grab::Island(_), _) => None,
+            (_, Some((w, Slot::Bar(Island::Volume), _))) => self.index(w).map(|n| self.screens[n].m.id),
+            _ => None,
+        }
+    }
+    /// Let it out or put it away, but not for a pointer that only passes by, nor for one that strays a little.
+    fn slider(&mut self) {
+        let want = self.slider_wanted();
+        if want == self.shown.slider {
+            self.cancel(Tick::Slider);
+        } else if !self.waiting(Tick::Slider) {
+            self.after(Tick::Slider, if want.is_some() { 80 } else { 350 });
+        }
     }
 
     /// Tooltips, and pictures of an app's windows when pointing at it.
@@ -499,9 +543,6 @@ impl App {
     pub fn slide_to(&mut self, s: &Slide, v: f32) {
         match s {
             Slide::Volume => {
-                if self.st.sound.muted && v > 0.0 {
-                    let _ = self.to.audio.send(audio::Cmd::ToggleMute);
-                }
                 (self.st.sound.volume, self.st.sound.muted) = (v, false);
                 let _ = self.to.audio.send(audio::Cmd::Volume(v));
                 self.dirty |= topic::SOUND;
@@ -568,6 +609,7 @@ impl App {
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
+        self.slider();
         // The first island to the right of the pointer comes after it.
         let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();

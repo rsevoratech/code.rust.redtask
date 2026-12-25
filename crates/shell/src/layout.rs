@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
+use smooth_core::layout::{fit_apps, grow, row, stretch, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -13,12 +13,16 @@ pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 
-/// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
+/// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`, and makes `ctx.slider` as
+/// long as there is room for.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
-    let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
+    // It comes out over the finished row: nothing leaves the bar for it.
+    let slider = std::mem::take(&mut ctx.slider);
+    let there = |i: &&Island| **i != Island::Spotify || st.spotify.is_some();
+    let mut items: Vec<_> = order.iter().filter(there).map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // The apps take what the others leave.
     let n = st.tasks.len();
     loop {
@@ -46,6 +50,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             Ordering::Greater => 0.0,
         };
         placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
+    } else if slider > 0.0 {
+        ctx.slider = stretch(&mut placed, Island::Volume, slider, bar::SLIDER_MIN, ctx.w, MARGIN);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
@@ -88,7 +94,7 @@ mod tests {
     use smooth_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
-        (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        (Ctx { apps: 0, slider: 0.0, monitor: 0, w, h }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
@@ -125,6 +131,48 @@ mod tests {
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
         }
+    }
+    #[test]
+    fn the_slider_comes_out_beside_the_speaker() {
+        let sh = shared();
+        let mut st = screen(0.0, 0.0).1;
+        for (order, w) in [(vec![Island::Volume, Island::Pill, Island::Apps], 2560.0), (vec![Island::Status, Island::Pill, Island::Apps, Island::Volume], 1536.0)] {
+            st.cfg.bar.order = order;
+            let mut ctx = screen(w, 900.0).0;
+            let place = |v: &[(Island, Rect)]| v.iter().find(|x| x.0 == Island::Volume).unwrap().1;
+            let closed = place(&islands(&st, &sh, &mut ctx, None));
+            ctx.slider = bar::SLIDER;
+            let open = place(&islands(&st, &sh, &mut ctx, None));
+            assert_eq!((open.x, open.w, ctx.slider), (closed.x, closed.w + bar::SLIDER, bar::SLIDER));
+            // Drawn as wide as it was given room for.
+            assert_eq!(bar::size(&st, &sh, ctx, Island::Volume).0, open.w);
+            // An open panel needs the room itself.
+            islands(&st, &sh, &mut ctx, Some((Island::Pill, (456.0, 700.0))));
+            assert_eq!(ctx.slider, 0.0);
+        }
+    }
+    #[test]
+    fn spotify_has_an_island_only_while_it_has_a_song() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(2560.0, 1440.0);
+        st.cfg.bar.order = vec![Island::Pill, Island::Apps, Island::Spotify];
+        let has = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).iter().any(|i| i.0 == Island::Spotify);
+        assert!(!has(&st, &mut ctx));
+        st.spotify = Some(smooth_platform::media::Track {
+            app: "Spotify.exe".into(),
+            title: "A".into(),
+            artist: String::new(),
+            cover: None,
+            playing: false,
+            position: 0.0,
+            duration: 0.0,
+            at: std::time::Instant::now(),
+            can_next: true,
+            can_prev: false,
+            can_seek: false,
+            sources: 1,
+        });
+        assert!(has(&st, &mut ctx));
     }
     #[test]
     fn panels_and_menus_stay_on_the_screen() {

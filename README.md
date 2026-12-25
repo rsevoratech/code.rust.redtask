@@ -6,7 +6,8 @@ Red Task is a changed copy of [Smooth](https://github.com/fursonek/smooth) by fu
 changed in December 2026), under the same [GPL 3.0 licence](LICENSE). What is different:
 
 - It runs on Windows 10: fonts, icons and glass that exist there, and next to no processor time while idle.
-- The bar has a speaker and a volume slider of its own.
+- The bar has a speaker of its own that mutes and shows the volume; a slider comes out when you point at it.
+- Spotify gets an island while it has a song: cover, title, and the keys to pause and skip.
 - It does not update itself.
 
 It has been tried on one computer: Windows 10 build 19045, two screens at 100 % and 125 %. The program is `RedTask.exe`, and its data is in

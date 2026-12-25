@@ -14,6 +14,9 @@ use smooth_core::{rect, Rect};
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// How much longer the volume slider makes its island, with the space around it, and the least that is of any use.
+pub const SLIDER: f32 = 116.0;
+pub const SLIDER_MIN: f32 = 66.0;
 const ICON: f32 = 26.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
@@ -133,7 +136,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
-        Island::Status | Island::Apps | Island::Volume => None,
+        Island::Status | Island::Apps | Island::Volume | Island::Spotify => None,
     }
 }
 
@@ -228,8 +231,9 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     }
 }
 
-/// The speaker, which mutes, a slider, and the number, which opens everything about sound.
-fn volume(f: &mut Flow, st: &State) {
+/// The speaker, which mutes, and the number, which opens everything about sound. While the pointer is there a slider
+/// comes out after them, `slider` wide with the space around it, so that neither moves away from under the pointer.
+fn volume(f: &mut Flow, st: &State, slider: f32) {
     let (c, muted) = (f.c, st.sound.muted);
     let v = if muted { 0.0 } else { st.sound.volume.clamp(0.0, 1.0) };
     f.gap(5.0);
@@ -238,8 +242,22 @@ fn volume(f: &mut Flow, st: &State) {
         let s = ui.spot(r.inset(0.0, 4.0), if muted { tr("Unmute") } else { tr("Mute") }, 16.0, Act::Mute);
         s.alt = Act::Open(What::Menu(Menu::Bar));
     });
+    let from = f.x;
+    f.gap(3.0);
+    f.sized(&if muted { tr("Muted").to_string() } else { percent(v) }, "100%", 13.0, 600, if muted { c.dim } else { c.text });
+    f.gap(7.0);
+    let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+    if let Some(ui) = &mut f.ui {
+        let s = ui.spot(r, tr("Sound"), 16.0, Act::Toggle(What::Quick(Quick::Sound)));
+        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.detail = percent(v);
+    }
     f.gap(5.0);
-    f.add(100.0, |ui, r| {
+    if slider <= 0.0 {
+        return;
+    }
+    f.gap(3.0);
+    f.add(slider - 14.0, |ui, r| {
         const KNOB: f32 = 6.5;
         let line = rect(r.x, r.cy() - 2.5, r.w, 5.0);
         ui.p.fill(line, 2.5, c.track);
@@ -254,16 +272,53 @@ fn volume(f: &mut Flow, st: &State) {
         s.glow = None;
         s.value = v;
     });
-    f.gap(3.0);
+    f.gap(11.0);
+}
+
+/// What Spotify plays, which opens it, and the keys of a player.
+fn spotify(f: &mut Flow, st: &State) {
+    use smooth_platform::media::Cmd;
+    let Some(t) = &st.spotify else { return };
+    let c = f.c;
+    f.gap(4.0);
     let from = f.x;
-    f.gap(7.0);
-    f.sized(&if muted { tr("Muted").to_string() } else { percent(v) }, "100%", 13.0, 600, if muted { c.dim } else { c.text });
-    f.gap(7.0);
+    f.gap(3.0);
+    f.add(28.0, |ui, r| {
+        let r = r.center(28.0, 28.0);
+        match &st.spotify_cover {
+            Some(k) => ui.p.image(&k.1, r, 8.0, 1.0),
+            None => ui.picture(&IconRef::App(st.spotify_app()), r),
+        }
+    });
+    f.gap(9.0);
+    let full = f.sh.measure(&t.title, 12.5, 600, None).0.max(f.sh.measure(&t.artist, 11.0, 400, None).0).ceil() + 2.0;
+    let w = full.clamp(50.0, 150.0);
+    f.add(w, |ui, r| {
+        if t.artist.is_empty() {
+            return ui.text(&t.title, r, 12.5, 600, c.text);
+        }
+        ui.text(&t.title, rect(r.x, 4.0, r.w, 17.0), 12.5, 600, c.text);
+        ui.text(&t.artist, rect(r.x, 20.0, r.w, 15.0), 11.0, 400, c.dim);
+    });
+    f.gap(8.0);
     let r = rect(from, 4.0, f.x - from, f.h - 8.0);
     if let Some(ui) = &mut f.ui {
-        let s = ui.spot(r, tr("Sound"), 16.0, Act::Toggle(What::Quick(Quick::Sound)));
+        let song = if t.artist.is_empty() { t.title.clone() } else { format!("{} – {}", t.title, t.artist) };
+        let s = ui.spot(r, &format!("Spotify: {song}"), 12.0, Act::App(st.spotify_app()));
         s.alt = Act::Open(What::Menu(Menu::Bar));
-        s.detail = percent(v);
+        // What does not fit is said when pointed at.
+        s.tip = (full > w).then_some(song);
+    }
+    let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
+    for (glyph, label, cmd, can) in [(g::PREV, tr("Previous"), Cmd::Prev, t.can_prev), (play.0, play.1, Cmd::Toggle, true), (g::NEXT, tr("Next"), Cmd::Next, t.can_next)] {
+        f.add(30.0, |ui, r| {
+            let r = r.center(30.0, 30.0);
+            if can {
+                ui.icon_button(r, glyph, label, Act::Spotify(cmd)).alt = Act::Open(What::Menu(Menu::Bar));
+            } else {
+                ui.p.icon(glyph, r, 14.0, c.dim.alpha(0.5));
+            }
+        });
     }
     f.gap(5.0);
 }
@@ -274,7 +329,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     match i {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
-        Island::Volume => return volume(f, st),
+        Island::Volume => return volume(f, st, ctx.slider),
+        Island::Spotify => return spotify(f, st),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {

@@ -136,6 +136,15 @@ impl App {
                 }
                 let _ = self.to.media.send(c);
             }
+            Act::Spotify(c) => {
+                if let (media::Cmd::Toggle, Some(t)) = (c, &mut self.st.spotify) {
+                    (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
+                    self.dirty |= topic::MEDIA;
+                }
+                if let Some(s) = &self.to.spotify {
+                    let _ = s.send(c);
+                }
+            }
             Act::Timer(s) => self.timer(s, false),
             Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
             Act::TimerPause => {

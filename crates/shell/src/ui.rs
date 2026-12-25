@@ -183,6 +183,8 @@ pub struct Ui<'a, 'p> {
 pub struct Ctx {
     /// How many app buttons fit in the bar.
     pub apps: usize,
+    /// How much longer the volume slider makes its island; 0 while it is not out.
+    pub slider: f32,
     pub monitor: isize,
     pub w: f32,
     pub h: f32,

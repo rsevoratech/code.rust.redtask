@@ -92,6 +92,7 @@ pub enum Island {
     Disk,
     Network,
     Volume,
+    Spotify,
     Ai,
     Github,
     ScreenTime,
@@ -99,8 +100,21 @@ pub enum Island {
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Volume, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Disk,
+        Island::Network,
+        Island::Volume,
+        Island::Spotify,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -286,7 +300,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Volume, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Volume, Status, Pill, Apps, Spotify, Ai],
             all_screens: true,
             hide: Hide::Never,
             reserve_space: true,

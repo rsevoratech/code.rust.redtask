@@ -20,6 +20,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// The picture of a song, ready to be drawn, and the colour that goes with it.
+pub type Cover = (Arc<Pixels>, Rc<Bitmap>, Option<Color>);
+
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -161,6 +164,7 @@ pub enum Act {
     Window(isize),
     CloseWindow(isize),
     Media(os::media::Cmd),
+    Spotify(os::media::Cmd),
     Timer(i64),
     Focus,
     TimerPause,
@@ -355,7 +359,10 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
-    pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
+    pub cover: Option<Cover>,
+    /// What Spotify has on, for its own island, whatever else is playing.
+    pub spotify: Option<os::media::Track>,
+    pub spotify_cover: Option<Cover>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub net: os::net::Net,
@@ -441,6 +448,8 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            spotify: None,
+            spotify_cover: None,
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
@@ -572,6 +581,12 @@ impl State {
         } else {
             Pill::Idle
         }
+    }
+    /// Spotify as the bar knows it.
+    pub fn spotify_app(&self) -> String {
+        let ids = self.tasks.iter().map(|t| &t.id).chain(self.apps.iter().map(|a| &a.id));
+        let own = ids.into_iter().find(|i| os::media::is(i, os::media::SPOTIFY));
+        own.or(self.spotify.as_ref().map(|t| &t.app)).cloned().unwrap_or_default()
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {

@@ -53,6 +53,28 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     out
 }
 
+/// One thing of a row gets longer at its right end and what comes after it moves along, so whatever is pointed at stays
+/// where it is. The row moves back only as far as it would leave the screen. Says how much was added: no more than there
+/// is room for, and nothing at all if that is less than `least`.
+pub fn stretch<K: Copy + PartialEq>(row: &mut [Placed<K>], who: K, by: f32, least: f32, width: f32, margin: f32) -> f32 {
+    let Some(at) = row.iter().position(|p| p.kind == who) else { return 0.0 };
+    let (first, last) = (row[0], row[row.len() - 1]);
+    let (left, right) = (first.x - margin, width - margin - last.x - last.w);
+    let by = by.min((left + right).floor());
+    if by < least {
+        return 0.0;
+    }
+    let back = (by - right).max(0.0).ceil();
+    for (i, p) in row.iter_mut().enumerate() {
+        p.x -= back;
+        if i > at {
+            p.x += by;
+        }
+    }
+    row[at].w += by;
+    by
+}
+
 /// How many apps fit. With overflow one slot goes to the "more" button.
 pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     let slots = ((room - pad) / slot).floor().max(1.0) as usize;
@@ -94,6 +116,29 @@ pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_longer_island_leaves_the_pointer_alone() {
+        let items = [('a', 100.0), ('b', 80.0), ('c', 200.0)].map(|(kind, w)| Item { kind, w });
+        let before = row(&items, 1000.0, 8.0);
+        // Enough room: only what comes after it moves.
+        let mut v = before.clone();
+        assert_eq!(stretch(&mut v, 'b', 110.0, 60.0, 1000.0, 8.0), 110.0);
+        assert_eq!((v[0], v[1].x, v[1].w, v[2].x), (before[0], before[1].x, 190.0, before[2].x + 110.0));
+        // Too little on the right: the row moves back, and stays on the screen.
+        for width in [560.0, 520.0, 480.0, 472.5] {
+            let mut v = row(&items, width, 8.0);
+            let by = stretch(&mut v, 'b', 110.0, 60.0, width, 8.0);
+            assert!(by >= 60.0, "{by} on {width}");
+            assert!(v[0].x >= 8.0 && v[2].x + v[2].w <= width - 8.0, "{v:?} on {width}");
+            assert!((v[2].x - v[1].x - v[1].w - 8.0).abs() < 0.01);
+        }
+        // Next to none: everything stays as it is.
+        let mut v = row(&items, 440.0, 8.0);
+        let same = v.clone();
+        assert_eq!(stretch(&mut v, 'b', 110.0, 60.0, 440.0, 8.0), 0.0);
+        assert_eq!(v, same);
+        assert_eq!(stretch(&mut v, 'x', 110.0, 60.0, 1000.0, 8.0), 0.0);
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);

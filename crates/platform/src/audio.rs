@@ -4,9 +4,9 @@ use crate::util::{process_path, take};
 use crate::Post;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::*;
-use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
+use windows::Win32::Devices::Properties::{DEVPKEY_Device_EnumeratorName, DEVPKEY_Device_FriendlyName};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::*;
 use windows::Win32::Media::Audio::*;
@@ -42,6 +42,8 @@ pub enum Cmd {
     /// Change by hundredths.
     Step(i32),
     ToggleMute,
+    /// The program ends: nothing may stay turned down that only it knows about.
+    Leave,
     Device(String),
     Session(String, f32),
     SessionMute(String, bool),
@@ -111,6 +113,70 @@ fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
     }
 }
 
+/// Is muting left to a device of its own, outside of the computer? Windows believes that it obeys, but some speakers
+/// know no mute and go on playing. All of them know loudness.
+fn may_not_obey(d: &IMMDevice, v: &IAudioEndpointVolume) -> bool {
+    let key = PROPERTYKEY { fmtid: DEVPKEY_Device_EnumeratorName.fmtid, pid: DEVPKEY_Device_EnumeratorName.pid };
+    unsafe {
+        let own = v.QueryHardwareSupport().is_ok_and(|s| s & ENDPOINT_HARDWARE_SUPPORT_MUTE != 0);
+        let by = d.OpenPropertyStore(STGM_READ).and_then(|p| p.GetValue(&key)).map(|v| v.to_string()).unwrap_or_default();
+        own && (by == "USB" || by.starts_with("BTH"))
+    }
+}
+
+/// Below this nobody hears anything.
+const SILENT: f32 = 0.001;
+/// Someone who drags a slider to zero passes all the levels on the way; only one that lasted is worth coming back to.
+const LASTED: Duration = Duration::from_millis(700);
+
+/// What the output is set to: how loud, and whether it is muted.
+type Level = (f32, bool);
+/// Remembers how loud it was before there was silence.
+struct Before {
+    level: f32,
+    /// Turned down to nothing as part of a mute.
+    down: bool,
+    changed: Option<Instant>,
+}
+impl Before {
+    fn new() -> Before {
+        Before { level: 0.3, down: false, changed: None }
+    }
+    /// What it looks like from outside: muted, but as loud as it will be again.
+    fn shown(&self, (v, m): Level) -> Level {
+        if self.down {
+            (self.level, true)
+        } else {
+            (v, m)
+        }
+    }
+    fn toggle(&mut self, (v, m): Level, turn_down: bool, now: Instant) -> Level {
+        self.changed = Some(now);
+        if m || v <= SILENT {
+            self.down = false;
+            return (if v <= SILENT { self.level } else { v }, false);
+        }
+        (self.level, self.down) = (v, turn_down);
+        (if turn_down { 0.0 } else { v }, true)
+    }
+    fn set(&mut self, (v, m): Level, to: f32, now: Instant) -> Level {
+        if !m && v > SILENT && self.changed.is_none_or(|t| now - t >= LASTED) {
+            self.level = v;
+        }
+        (self.down, self.changed) = (false, Some(now));
+        (to, to <= SILENT)
+    }
+    /// Somebody else may have ended the mute. Returns how loud it should be then.
+    fn look(&mut self, (v, m): Level, now: Instant) -> Option<f32> {
+        // Some devices report strange things while they are being changed.
+        if !self.down || self.changed.is_some_and(|t| now - t < LASTED) || m && v <= SILENT {
+            return None;
+        }
+        self.down = false;
+        (v <= SILENT).then_some(self.level)
+    }
+}
+
 type Control = (IAudioSessionControl2, ISimpleAudioVolume, String);
 fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
     unsafe {
@@ -157,6 +223,12 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let on_device: IMMNotificationClient = Listener(own.clone()).into();
         let _ = e.RegisterEndpointNotificationCallback(&on_device);
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
+        let (mut before, mut turn_down) = (Before::new(), false);
+        let level = |v: &IAudioEndpointVolume| (v.GetMasterVolumeLevelScalar().unwrap_or(0.0), v.GetMute().is_ok_and(|m| m.as_bool()));
+        let put = |v: &IAudioEndpointVolume, (x, m): Level| {
+            let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
+            let _ = v.SetMute(m, std::ptr::null());
+        };
         let mut last = Sound::default();
         let mut watch = false;
         let mut next = Cmd::Refresh;
@@ -168,29 +240,33 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             if open.as_ref().map_or("", |o| o.2.as_str()) != id {
                 if let Some(o) = open.take() {
                     let _ = o.1.UnregisterControlChangeNotify(&on_volume);
+                    if before.down {
+                        put(&o.1, before.shown((0.0, true)));
+                    }
                 }
+                before = Before::new();
                 if let Some(d) = current {
                     if let Ok(v) = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
                         let _ = v.RegisterControlChangeNotify(&on_volume);
+                        turn_down = may_not_obey(&d, &v);
                         open = Some((d, v, id.clone()));
                     }
                 }
             }
             if let Some((d, v, _)) = &open {
                 match &next {
-                    Cmd::Volume(x) => {
-                        let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
-                        let _ = v.SetMute(*x <= 0.001, std::ptr::null());
-                    }
+                    Cmd::Volume(x) => put(v, before.set(level(v), *x, Instant::now())),
                     Cmd::Step(n) => {
-                        let now = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
-                        let x = ((now * 100.0).round() + *n as f32) / 100.0;
-                        let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
-                        let _ = v.SetMute(x <= 0.001, std::ptr::null());
+                        let now = before.shown(level(v)).0;
+                        put(v, before.set(level(v), (((now * 100.0).round() + *n as f32) / 100.0).clamp(0.0, 1.0), Instant::now()));
                     }
-                    Cmd::ToggleMute => {
-                        let m = v.GetMute().is_ok_and(|m| m.as_bool());
-                        let _ = v.SetMute(!m, std::ptr::null());
+                    Cmd::ToggleMute => put(v, before.toggle(level(v), turn_down, Instant::now())),
+                    // Still muted, but whoever ends that finds it as loud as it was.
+                    Cmd::Leave if before.down => put(v, before.shown(level(v))),
+                    Cmd::Refresh => {
+                        if let Some(x) = before.look(level(v), Instant::now()) {
+                            put(v, (x, level(v).1));
+                        }
                     }
                     Cmd::Session(exe, x) => {
                         for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
@@ -216,12 +292,12 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
                 Cmd::Watch(w) => watch = *w,
+                Cmd::Leave => break,
                 _ => {}
             }
             let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), ..Default::default() };
             if let Some((d, v, _)) = &open {
-                now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
-                now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
+                (now.volume, now.muted) = before.shown(level(v));
                 if watch {
                     now.sessions = sessions(d);
                 }
@@ -375,6 +451,32 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn silence_ends_as_loud_as_it_was() {
+        let (start, s) = (Instant::now(), Duration::from_secs(1));
+        for turn_down in [false, true] {
+            let mut b = Before::new();
+            let quiet = b.toggle((0.62, false), turn_down, start);
+            assert_eq!(quiet, (if turn_down { 0.0 } else { 0.62 }, true));
+            assert_eq!(b.shown(quiet), (0.62, true), "it says how loud it will be");
+            assert_eq!(b.look(quiet, start + s), None);
+            assert_eq!(b.toggle(quiet, turn_down, start + s), (0.62, false));
+        }
+        // Dragged to zero, over all the levels on the way.
+        let mut b = Before::new();
+        let mut now = (0.62, false);
+        for (i, x) in [0.5, 0.3, 0.1, 0.02, 0.0].into_iter().enumerate() {
+            now = b.set(now, x, start + s + Duration::from_millis(20 * i as u64));
+        }
+        assert_eq!(now, (0.0, true));
+        assert_eq!(b.toggle(now, true, start + s * 3), (0.62, false), "the speaker brings back what was there before the drag");
+        // Unmuted from somewhere else.
+        let mut b = Before::new();
+        b.toggle((0.4, false), true, start);
+        assert_eq!(b.look((0.0, false), start), None, "a device may say so while it is being changed");
+        assert_eq!(b.look((0.0, false), start + s), Some(0.4));
+        assert!(!b.down);
+    }
     #[test]
     fn a_tone_lights_up_its_band() {
         for (hz, band) in [(90.0, 0), (250.0, 1), (700.0, 2), (2000.0, 3), (6000.0, 4)] {

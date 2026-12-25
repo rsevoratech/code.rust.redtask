@@ -106,6 +106,7 @@ No output = Brak wyjścia
 Power = Zasilanie
 Brightness = Jasność
 Volume = Głośność
+Shows while Spotify has a song = Widoczna, gdy Spotify ma utwór
 Quiet = Cisza
 Dark = Ciemny
 Light = Jasny
