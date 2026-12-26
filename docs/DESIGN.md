@@ -224,6 +224,14 @@ Windows gives other programs the words of a notification but not its picture. Th
 `wpndatabase.db`; it is opened read-only, with the SQLite that comes with Windows, and only when there is a new notification. If that ever stops working, the icon of the app
 is shown instead.
 
+## Bluetooth
+
+Windows has no call to connect a paired device. What has sound has a driver for it, though, and that takes two requests, `KSPROPERTY_ONESHOT_RECONNECT`
+and `KSPROPERTY_ONESHOT_DISCONNECT`. `platform/bluetooth.rs` finds the drivers behind the inputs and outputs of a device and asks each of them; music
+and calls have one of their own. The answer comes at once and says nothing about whether it worked, so the list is looked at again for some ten seconds.
+What counts is the sound and not the radio link, which stays up for a while after the sound has gone. Keyboards, mice and phones are only
+listed: they connect by themselves.
+
 ## Care
 
 `core/care.rs` decides, `platform/care.rs` looks and does. This is the one thing that polls without being on screen: every ten minutes, a look

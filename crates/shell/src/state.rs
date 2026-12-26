@@ -213,6 +213,8 @@ pub enum Act {
     Session(Session),
     Wifi(bool),
     Bluetooth(bool),
+    /// Connect a Bluetooth device, or disconnect it.
+    Join(u128, bool),
     Connect(String, bool),
     Disconnect,
     Output(String),

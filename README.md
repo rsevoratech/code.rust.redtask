@@ -9,6 +9,7 @@ changed in December 2026), under the same [GPL 3.0 licence](LICENSE). What is di
 - The bar has a speaker of its own that mutes and shows the volume; a slider comes out when you point at it.
 - The tabs of Edge are in Alt+Tab, after the windows, and in the preview of its icon. Those that Edge has put to sleep are left out of Alt+Tab until their name is typed.
 - Spotify gets an island while it has a song: cover, title, and the keys to pause and skip. *Settings → Bar → Always show Spotify* keeps it there.
+- The Bluetooth panel connects and disconnects headphones and speakers with a click, and shows their battery.
 - It does not update itself.
 
 It has been tried on one computer: Windows 10 build 19045, two screens at 100 % and 125 %. The program is `RedTask.exe`, and its data is in

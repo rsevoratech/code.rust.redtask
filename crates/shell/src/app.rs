@@ -630,10 +630,14 @@ impl App {
                 }
             }
             Tick::Rescan => {
-                if matches!(self.panel(), Some(What::Quick(Quick::Wifi | Quick::Bluetooth))) {
-                    let _ = self.to.net.send(net::Cmd::Scan);
-                    self.after(Tick::Rescan, 10_000);
-                }
+                let (what, ms) = match self.panel() {
+                    Some(What::Quick(Quick::Wifi)) => (net::Cmd::Scan, 10_000),
+                    // Somebody may be switching on their headphones.
+                    Some(What::Quick(Quick::Bluetooth)) => (net::Cmd::Devices, 3000),
+                    _ => return,
+                };
+                let _ = self.to.net.send(what);
+                self.after(Tick::Rescan, ms);
             }
             Tick::Weather => {
                 if let Some(t) = &self.st.cfg.weather.town {
@@ -1598,7 +1602,7 @@ impl App {
                         self.after(Tick::Rescan, 0);
                     }
                     Quick::Main => {
-                        let _ = self.to.net.send(net::Cmd::Refresh);
+                        let _ = self.to.net.send(net::Cmd::Devices);
                     }
                     _ => {}
                 }

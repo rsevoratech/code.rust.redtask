@@ -4,6 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
+use smooth_platform::bluetooth::Kind as Device;
 use smooth_platform::power::Mode;
 use std::rc::Rc;
 
@@ -36,7 +37,9 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
             PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
-        Quick::Wifi | Quick::Bluetooth => 440.0,
+        Quick::Wifi => 440.0,
+        // As tall as its list, like the sound.
+        Quick::Bluetooth => (PAD * 2.0 + 48.0 + 28.0 + st.net.devices.len() as f32 * ROW + 46.0).clamp(300.0, 560.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + st.sound.sessions.len().max(1) as f32 * 56.0).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
@@ -247,14 +250,27 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     let on = st.net.bluetooth.unwrap_or(false);
     head(ui, &mut a, "Bluetooth", st.net.bluetooth.map(|on| (on, Act::Bluetooth(!on))));
     let foot = a.cut_bottom(36.0);
-    ui.button(foot, Some(g::ADD), tr("Devices"), Kind::Normal, Act::Url("ms-settings:bluetooth".into()));
+    ui.button(foot, None, tr("Bluetooth settings"), Kind::Normal, Act::Url("ms-settings:bluetooth".into()));
     a.cut_bottom(10.0);
     if !on {
         ui.empty(a, g::BLUETOOTH, tr("Bluetooth is off"), "");
     } else if st.net.devices.is_empty() {
         ui.empty(a, g::BLUETOOTH, tr("No paired devices"), "");
     } else {
-        ui.out.body = Some((a, st.net.devices.len() as f32 * 48.0));
+        ui.out.body = Some((a, 28.0 + st.net.devices.len() as f32 * ROW));
+    }
+}
+/// How tall a device in the list is.
+const ROW: f32 = 48.0;
+fn kind_glyph(k: Device) -> char {
+    match k {
+        Device::Headphones => g::HEADPHONES,
+        Device::Speaker => g::SPEAKER,
+        Device::Keyboard => g::KEYBOARD,
+        Device::Mouse => g::MOUSE,
+        Device::Phone => g::PHONE,
+        Device::Gamepad => g::GAMEPAD,
+        Device::Other => g::BLUETOOTH,
     }
 }
 
@@ -339,15 +355,49 @@ pub fn body(ui: &mut Ui, q: Quick) {
             }
         }
         Quick::Bluetooth => {
+            ui.text(tr("Devices"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
             for d in &st.net.devices {
-                let mut r = a.cut_top(48.0).inset(12.0, 2.0);
-                ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
-                r.cut_left(12.0);
-                if let Some(b) = d.battery {
-                    ui.right(&format!("{b}%"), r.cut_right(44.0), 12.5, 600, c.dim);
+                let r = a.cut_top(ROW).inset(0.0, 2.0);
+                let mine = |x: Option<(u128, bool)>| x.filter(|x| x.0 == d.id && d.sound).map(|x| x.1);
+                let (word, col) = match (mine(st.net.busy), mine(st.net.refused)) {
+                    (Some(true), _) => (tr("Connecting…"), c.dim),
+                    (Some(false), _) => (tr("Disconnecting…"), c.dim),
+                    (_, Some(true)) if !d.connected => (tr("Could not connect. Is it on and near?"), c.warn),
+                    (_, Some(false)) if d.connected => (tr("Could not disconnect"), c.warn),
+                    _ if d.connected => (tr("Connected"), c.dim),
+                    _ if d.sound => ("", c.dim),
+                    // Windows lets nobody else connect a keyboard or a mouse.
+                    _ => (tr("Connects by itself"), c.faint),
+                };
+                let busy = mine(st.net.busy).is_some();
+                if d.sound && !busy {
+                    let s = ui.spot(r, &d.name, 12.0, Act::Join(d.id, !d.connected));
+                    s.role = Role::Toggle(d.connected);
+                    s.detail = word.into();
+                    s.tip = Some(if d.connected { tr("Disconnect") } else { tr("Connect") }.into());
                 }
-                ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                let mut r = r.inset(8.0, 0.0);
+                let i = r.cut_left(32.0);
+                let (disc, sign) = match d.connected {
+                    _ if busy => (c.accent.alpha(0.35), c.text),
+                    true => (c.accent, c.on_accent),
+                    false => (c.track, c.text),
+                };
+                ui.p.circle(i.cx(), i.cy(), 16.0, disc);
+                ui.p.icon(kind_glyph(d.kind), i, 15.0, sign);
+                r.cut_left(12.0);
+                if let Some(b) = d.battery.filter(|_| d.connected) {
+                    let col = if b <= 15 { c.bad } else { c.dim };
+                    ui.p.icon(g::BATTERY[(b as usize + 5) / 10], r.cut_right(26.0), 18.0, col);
+                    ui.right(&format!("{b}%"), r.cut_right(42.0), 12.5, 400, col);
+                }
+                let name = if d.sound || d.connected { c.text } else { c.dim };
+                if word.is_empty() {
+                    ui.text(&d.name, r, 13.0, 400, name);
+                } else {
+                    ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, if d.connected { 600 } else { 400 }, name);
+                    ui.text(word, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, col);
+                }
             }
         }
         Quick::Sound => {

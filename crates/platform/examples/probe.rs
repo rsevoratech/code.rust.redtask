@@ -68,6 +68,13 @@ fn main() {
                 let _ = tx.send(net::Cmd::Scan);
                 wait(4000);
             }
+            "bluetooth" => {
+                // Without names: this may end up in a report.
+                for d in bluetooth::paired() {
+                    println!("{} letters, connected={} sound={} battery={:?} known={}", d.name.chars().count(), d.connected, d.sound, d.battery, d.id != 0);
+                }
+                println!("{:?}", t.elapsed());
+            }
             "power" => {
                 println!("{:?} {:?}", power::battery(), power::mode());
                 println!("{:?}", power::plans());
