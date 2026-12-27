@@ -96,6 +96,10 @@ the compositor on the graphics card either way. The device can be lost at any ti
 Icons are taken straight from the files they are in. The usual way, `IShellItemImageFactory`, leaves every icon it has touched in a list of the shell's, at
 256×256 and for as long as the process lives, which made 48 MB for some 230 apps.
 
+On the bar every app has a tile of the same shape (`ui.rs`, `face`). An icon that is a tile already is cut to it. If its logo would touch the edge, it is made
+smaller and the rest gets the colour of the tile. Any other icon lies on a dark or a light tile, after the theme, or on the opposite one if it could not be
+seen there. The theme is part of what a sprite compares, so icons are painted anew when it changes.
+
 ## The loop
 
 ```

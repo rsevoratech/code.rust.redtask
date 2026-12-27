@@ -7,6 +7,7 @@ changed in December 2026), under the same [GPL 3.0 licence](LICENSE). What is di
 
 - It runs on Windows 10: fonts, icons and glass that exist there, and next to no processor time while idle.
 - The bar has a speaker of its own that mutes and shows the volume; a slider comes out when you point at it.
+- The apps on the bar have tiles of one shape, like on a Mac: dark ones in the dark theme, light ones in the light theme.
 - The tabs of Edge are in Alt+Tab, after the windows, and in the preview of its icon. Those that Edge has put to sleep are left out of Alt+Tab until their name is typed.
 - Spotify gets an island while it has a song: cover, title, and the keys to pause and skip. *Settings → Bar → Always show Spotify* keeps it there.
 - The Bluetooth panel connects and disconnects headphones and speakers with a click, and shows their battery.

@@ -137,9 +137,10 @@ pub struct Sprite {
 }
 #[derive(Clone)]
 pub enum Drawn {
-    Icon(Rc<Bitmap>, f32),
+    /// An app on its tile, and whether the theme is dark.
+    Icon(Rc<Bitmap>, bool),
     /// Name to take a letter from while there is no icon.
-    Letter(String),
+    Letter(String, bool),
     Dot(Color),
     /// The mark of Start.
     Mark,
@@ -148,7 +149,7 @@ impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
-            (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
+            (Drawn::Letter(a, x), Drawn::Letter(b, y)) => a == b && x == y,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
             _ => false,
@@ -392,10 +393,127 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// Around the tile of an app, for its shadow.
+pub const TILE_ROOM: f32 = 2.0;
+/// How round its corners are, as a part of its side.
+const TILE_ROUND: f32 = 0.235;
+/// The part of a tile that a logo without one of its own takes up.
+const LOGO: f32 = 0.76;
+/// Of a tile, from top to bottom.
+const DARK_TILE: [u32; 2] = [0x4a4a50, 0x26262a];
+const LIGHT_TILE: [u32; 2] = [0xffffff, 0xe4e5ea];
+
+/// How an icon goes with a tile.
+#[derive(Debug, PartialEq)]
+enum Face {
+    /// It is one already, that wide as a part of the picture.
+    Own(f32),
+    /// The same, of one colour, with a logo that would touch the edge: the colour, and the size the whole picture gets, as a part of the tile.
+    Tight(Color, f32),
+    /// It lies on one, a dark one if so.
+    Loose(bool),
+}
+
+fn face(b: &Bitmap, dark: bool) -> Face {
+    let (w, h) = (b.w as usize, b.h as usize);
+    let px = b.bgra.as_chunks::<4>().0;
+    let (mut x0, mut y0, mut x1, mut y1, mut sum) = (w, h, 0, 0, 0u64);
+    // How much there is to see of it, and how much of that stands out from the tile.
+    let (mut all, mut clear) = (0u32, 0u32);
+    let ground = if dark { 0x38 } else { 0xf2 };
+    for (i, q) in px.iter().enumerate() {
+        sum += q[3] as u64;
+        if q[3] > 24 {
+            let (x, y) = (i % w, i / w);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+        }
+        if q[3] > 128 {
+            all += 1;
+            clear += q[..3].iter().any(|v| (*v as i32 * 255 / q[3] as i32 - ground).abs() > 46) as u32;
+        }
+    }
+    if all == 0 {
+        return Face::Loose(dark);
+    }
+    let (cw, ch) = (x1 - x0, y1 - y0);
+    // A square with round corners fills 95 % of its outline, a circle 79 %.
+    if cw.abs_diff(ch) * 16 <= cw.max(ch) && sum as f32 / 255.0 > 0.88 * (cw * ch) as f32 {
+        let side = cw.min(ch);
+        return match tight(px, w, (x0, y0), side) {
+            Some((col, wide)) => Face::Tight(col, LOGO / wide * w.max(h) as f32),
+            None => Face::Own(side as f32 / w.max(h) as f32),
+        };
+    }
+    // A black logo would be lost on a dark tile, and a white one on a light tile.
+    Face::Loose(dark == (clear * 8 >= all))
+}
+
+/// The colour of a tile and the width of what is on it, in pixels, if that nearly reaches the edge.
+fn tight(px: &[[u8; 4]], w: usize, at: (usize, usize), side: usize) -> Option<(Color, f32)> {
+    let get = |x: usize, y: usize| px[(at.1 + y) * w + at.0 + x];
+    let near = |a: [u8; 4], b: [u8; 4]| a[3] > 200 && a.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 24);
+    let (e, last) = (side / 10, side - 1);
+    let col = get(e, e);
+    if side < 16 || col[3] < 250 || ![(last - e, e), (e, last - e), (last - e, last - e)].iter().all(|(x, y)| near(get(*x, *y), col)) {
+        return None;
+    }
+    // The colour has to go on along the edges, or this is a picture in a frame.
+    let edge = side / 24 + 1;
+    let along = side / 4..side - side / 4;
+    let plain = along.clone().flat_map(|i| [(i, edge), (i, last - edge), (edge, i), (last - edge, i)]).filter(|(x, y)| near(get(*x, *y), col)).count();
+    if plain < along.len() {
+        return None;
+    }
+    // From the middle to the farthest thing on it. The soft pixels of round corners do not count.
+    let far = (0..side * side).map(|i| (i % side, i / side)).filter(|(x, y)| get(*x, *y)[3] == 255 && !near(get(*x, *y), col)).map(|(x, y)| x.max(last - x).max(y).max(last - y) + 1).max()?;
+    let wide = (2 * far - side) as f32;
+    (wide > side as f32 * 0.9).then(|| (smooth_core::color::rgb(u32::from_be_bytes([0, col[2], col[1], col[0]])), wide))
+}
+
+fn tile(p: &Painter, a: Rect, dark: bool) {
+    let q = a.h * TILE_ROUND;
+    for (grow, down, alpha) in [(1.4, 0.6, 0.06), (0.8, 0.7, 0.09), (0.2, 0.8, 0.13)] {
+        p.fill(a.inset(-grow, -grow).offset(0.0, down), q + grow, Color::BLACK.alpha(if dark { alpha * 1.5 } else { alpha }));
+    }
+    let [top, bottom] = if dark { DARK_TILE } else { LIGHT_TILE }.map(smooth_core::color::rgb);
+    p.fill_gradient(a, q, &[(0.0, top), (1.0, bottom)], false);
+}
+/// A fine line of light along the edge.
+fn tile_rim(p: &Painter, a: Rect, dark: bool) {
+    p.stroke(a, a.h * TILE_ROUND, 0.7, if dark { Color::WHITE.alpha(0.18) } else { Color::BLACK.alpha(0.08) });
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
-        Drawn::Icon(b, o) => p.image_fit(b, r, *o),
-        Drawn::Letter(n) => letter(p, c, n, r),
+        Drawn::Icon(b, dark) => {
+            let a = r.inset(TILE_ROOM, TILE_ROOM);
+            match face(b, *dark) {
+                Face::Own(part) => {
+                    tile(p, a, *dark);
+                    // A little too large, so that its soft edge is cut off as well.
+                    p.image_zoomed(b, a, a.h * TILE_ROUND, 1.0, 1.03 / part);
+                    tile_rim(p, a, *dark);
+                }
+                Face::Tight(col, part) => {
+                    tile(p, a, *dark);
+                    p.fill(a, a.h * TILE_ROUND, col);
+                    p.image_fit(b, a.center(a.w * part, a.h * part), 1.0);
+                    tile_rim(p, a, *dark);
+                }
+                Face::Loose(dark) => {
+                    tile(p, a, dark);
+                    p.image_fit(b, a.center(a.w * LOGO, a.h * LOGO), 1.0);
+                    tile_rim(p, a, dark);
+                }
+            }
+        }
+        Drawn::Letter(n, dark) => {
+            let a = r.inset(TILE_ROOM, TILE_ROOM);
+            tile(p, a, *dark);
+            tile_rim(p, a, *dark);
+            let l: String = n.chars().next().unwrap_or('?').to_uppercase().collect();
+            p.text(&l, a, Ui::style(a.h * 0.5, 600, c.dim, Align::Center));
+        }
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         // Four drops around a point.
         Drawn::Mark => {
@@ -419,4 +537,62 @@ pub fn bytes(n: u64) -> String {
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
     format!("{} {u}", if smooth_core::i18n::polish() { s.replace('.', ",") } else { s })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// An icon the way the bar gets it, of one colour wherever `f` says so.
+    fn icon(col: [u8; 3], f: impl Fn(f32, f32) -> bool) -> Rc<Bitmap> {
+        let n = 64;
+        let bgra = (0..n * n).flat_map(|i| if f((i % n) as f32 + 0.5, (i / n) as f32 + 0.5) { [col[0], col[1], col[2], 255] } else { [0; 4] }).collect();
+        let p = smooth_platform::image::neat(smooth_platform::image::Pixels { w: n as u32, h: n as u32, bgra });
+        Bitmap::new(p.w, p.h, p.bgra)
+    }
+    fn disc(x: f32, y: f32) -> bool {
+        (x - 32.0).hypot(y - 32.0) < 30.0
+    }
+    const BLUE: [u8; 3] = [220, 120, 20];
+
+    #[test]
+    fn a_tile_of_its_own_is_used_and_a_logo_gets_one() {
+        let Face::Own(part) = face(&icon(BLUE, |_, _| true), true) else { panic!("a tile") };
+        assert!((0.86..0.92).contains(&part), "{part}");
+        // Round corners of its own and wide margins.
+        let round = icon(BLUE, |x, y| ((x - 32.0).abs() - 10.0).max(0.0).hypot(((y - 32.0).abs() - 10.0).max(0.0)) < 10.0);
+        assert!(matches!(face(&round, false), Face::Own(_)));
+        assert_eq!(face(&icon(BLUE, disc), true), Face::Loose(true));
+        assert_eq!(face(&icon(BLUE, disc), false), Face::Loose(false));
+        // A folder is solid, but not square.
+        assert_eq!(face(&icon(BLUE, |_, y| (10.0..54.0).contains(&y)), true), Face::Loose(true));
+        assert_eq!(face(&icon(BLUE, |_, _| false), true), Face::Loose(true));
+    }
+    #[test]
+    fn a_logo_keeps_off_the_edge_of_its_tile() {
+        let on_blue = |f: &dyn Fn(f32, f32) -> bool| {
+            let n = 64;
+            let bgra = (0..n * n).flat_map(|i| if f((i % n) as f32 + 0.5, (i / n) as f32 + 0.5) { [255; 4] } else { [220, 120, 20, 255] }).collect();
+            Bitmap::new(n as u32, n as u32, bgra)
+        };
+        let Face::Tight(col, part) = face(&on_blue(&|x, y| (x - 32.0).hypot(y - 32.0) < 31.0), true) else { panic!("it touches the edge") };
+        assert_eq!(col, smooth_core::color::rgb(0x1478dc));
+        assert!((0.75..0.82).contains(&part), "{part}");
+        assert_eq!(face(&on_blue(&|x, y| (x - 32.0).hypot(y - 32.0) < 20.0), true), Face::Own(1.0));
+        // A frame belongs to the picture.
+        assert_eq!(face(&on_blue(&|x, y| x.min(y).min(64.0 - x).min(64.0 - y) < 5.0), true), Face::Own(1.0));
+    }
+    #[test]
+    fn a_logo_never_gets_lost_on_its_tile() {
+        assert_eq!(face(&icon([10; 3], disc), true), Face::Loose(false));
+        assert_eq!(face(&icon([10; 3], disc), false), Face::Loose(false));
+        assert_eq!(face(&icon([250; 3], disc), false), Face::Loose(true));
+        assert_eq!(face(&icon([250; 3], disc), true), Face::Loose(true));
+    }
+    #[test]
+    fn icons_are_painted_anew_when_the_theme_changes() {
+        let b = icon(BLUE, disc);
+        assert!(Drawn::Icon(b.clone(), true) == Drawn::Icon(b.clone(), true));
+        assert!(Drawn::Icon(b.clone(), true) != Drawn::Icon(b, false));
+        assert!(Drawn::Letter("a".into(), true) != Drawn::Letter("a".into(), false));
+    }
 }

@@ -422,11 +422,15 @@ impl<'a> Painter<'a> {
     }
     /// The image covering `a` (cropped, never stretched), with rounded corners.
     pub fn image(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32) {
+        self.image_zoomed(b, a, radius, opacity, 1.0);
+    }
+    /// The same with only the middle of the image showing, for a `zoom` over 1.
+    pub fn image_zoomed(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32, zoom: f32) {
         if !self.sees(a) {
             return;
         }
         let Some(img) = self.upload(b) else { return };
-        let k = (a.w / b.w as f32).max(a.h / b.h as f32);
+        let k = (a.w / b.w as f32).max(a.h / b.h as f32) * zoom;
         let (w, h) = (b.w as f32 * k, b.h as f32 * k);
         let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: a.cx() - w / 2.0, M32: a.cy() - h / 2.0 };
         unsafe {

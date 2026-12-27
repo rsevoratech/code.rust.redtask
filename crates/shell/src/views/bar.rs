@@ -17,8 +17,8 @@ pub const SLOT: f32 = 42.0;
 /// How much longer the volume slider makes its island, with the space around it, and the least that is of any use.
 pub const SLIDER: f32 = 116.0;
 pub const SLIDER_MIN: f32 = 66.0;
-/// Of an app. Tiles are drawn a little smaller in it than round ones, see `image::neat`.
-const ICON: f32 = 28.0;
+/// The tile of an app, and the room for its shadow.
+const ICON: f32 = 30.0 + 2.0 * TILE_ROOM;
 const MARK: f32 = 26.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
@@ -578,11 +578,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
-            let icon = rect(r.cx() - ICON / 2.0, r.cy() - ICON / 2.0 - 1.0, ICON, ICON);
+            let icon = rect(r.cx() - ICON / 2.0, r.cy() - ICON / 2.0 - 2.0, ICON, ICON);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
             let draw = match ui.st.icon(key) {
-                Some(b) => Drawn::Icon(b, 1.0),
-                None => Drawn::Letter(name),
+                Some(b) => Drawn::Icon(b, c.dark),
+                None => Drawn::Letter(name, c.dark),
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
@@ -600,7 +600,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 5.0, w, 3.0), draw: Drawn::Dot(col), magnify: false });
             }
         });
     }
