@@ -766,6 +766,9 @@ impl App {
                         s.forget_strip();
                     }
                     self.reserve();
+                    for m in [Some(&self.to.media), self.to.spotify.as_ref()].into_iter().flatten() {
+                        let _ = m.send(media::Cmd::Renew);
+                    }
                 }
                 self.after(Tick::Cover, 1500);
             }

@@ -1,9 +1,9 @@
 //! What is playing, from whichever app plays it.
 use crate::image::{self, Pixels};
 use crate::Post;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
@@ -66,6 +66,9 @@ pub enum Cmd {
     Seek(f64),
     /// Follow the next app that has something to play.
     Other,
+    /// Explorer has started anew. The list of players lives in there, and whoever listened to the old one hears
+    /// nothing any more, without being told.
+    Renew,
 }
 
 const TICKS: f64 = 1e7;
@@ -146,22 +149,32 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
     })
 }
 
+/// The list of players, and word of every change to it.
+fn listen(tx: &Sender<Cmd>) -> Result<Manager> {
+    let m = Manager::RequestAsync()?.join()?;
+    let send = tx.clone();
+    m.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
+        let _ = send.send(Cmd::Sessions);
+        Ok(())
+    }))?;
+    let send = tx.clone();
+    m.SessionsChanged(&TypedEventHandler::new(move |_, _| {
+        let _ = send.send(Cmd::Sessions);
+        Ok(())
+    }))?;
+    // One that has gone still lets itself be asked for, but does not answer.
+    m.GetSessions()?;
+    Ok(m)
+}
+
 /// `only`: nothing but the app with this in its id, whoever else plays something. In small letters.
 pub fn start(post: Post<Option<Track>>, only: Option<&'static str>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("media", move || {
-        let Ok(m) = Manager::RequestAsync().and_then(|a| a.join()) else { return };
-        let send = own.clone();
-        let _ = m.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = send.send(Cmd::Sessions);
-            Ok(())
-        }));
-        let send = own.clone();
-        let _ = m.SessionsChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = send.send(Cmd::Sessions);
-            Ok(())
-        }));
+        // Explorer may still be starting. So many more tries, two seconds apart.
+        const TRIES: u8 = 15;
+        let (mut list, mut tries) = (listen(&own).ok(), TRIES);
         let mut watch: Option<Watch> = None;
         let mut picked: Option<String> = None;
         let mut song = (String::new(), String::new(), None);
@@ -169,14 +182,28 @@ pub fn start(post: Post<Option<Track>>, only: Option<&'static str>) -> Sender<Cm
         let mut cmd = Cmd::Sessions;
         loop {
             let name = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
-            let mut all: Vec<Session> = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
+            if cmd == Cmd::Renew {
+                (watch, list, tries) = (None, None, TRIES);
+            }
+            if list.is_none() && tries > 0 {
+                list = listen(&own).ok();
+                tries -= 1;
+                cmd = Cmd::Sessions;
+            }
+            let mut all: Vec<Session> = list.as_ref().and_then(|m| m.GetSessions().ok()).map(|v| v.into_iter().collect()).unwrap_or_default();
             all.retain(|s| only.is_none_or(|o| is(&name(s), o)));
             if cmd == Cmd::Other && all.len() > 1 {
                 let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
                 picked = Some(name(&all[(at + 1) % all.len()]));
             }
             if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| if only.is_some() { all.first().cloned() } else { m.GetCurrentSession().ok() });
+                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| {
+                    if only.is_some() {
+                        all.first().cloned()
+                    } else {
+                        list.as_ref().and_then(|m| m.GetCurrentSession().ok())
+                    }
+                });
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
@@ -212,9 +239,10 @@ pub fn start(post: Post<Option<Track>>, only: Option<&'static str>) -> Sender<Cm
                 last = now.clone();
                 post(now);
             }
-            cmd = match rx.recv() {
+            cmd = match if list.is_none() && tries > 0 { rx.recv_timeout(Duration::from_secs(2)) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) } {
                 Ok(c) => c,
-                Err(_) => break,
+                Err(RecvTimeoutError::Timeout) => Cmd::Sessions,
+                Err(RecvTimeoutError::Disconnected) => break,
             };
             // Players announce every change several times over.
             while cmd == Cmd::Changed {
