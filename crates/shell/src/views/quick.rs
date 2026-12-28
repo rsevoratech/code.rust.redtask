@@ -5,6 +5,7 @@ use crate::ui::*;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::bluetooth::Kind as Device;
+use smooth_platform::net::{Guard, Why};
 use smooth_platform::power::Mode;
 use std::rc::Rc;
 
@@ -37,7 +38,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
             PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
-        Quick::Wifi => 440.0,
+        Quick::Wifi => 520.0,
         // As tall as its list, like the sound.
         Quick::Bluetooth => (PAD * 2.0 + 48.0 + 28.0 + st.net.devices.len() as f32 * ROW + 46.0).clamp(300.0, 560.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + st.sound.sessions.len().max(1) as f32 * 56.0).min(620.0),
@@ -118,7 +119,12 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let n = &st.net;
     let row = a.cut_top(62.0).columns(2, 8.0);
-    let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
+    let name = match &n.joining {
+        Some((_, true)) => tr("Connecting…"),
+        Some((_, false)) => tr("Disconnecting…"),
+        None if n.name.is_empty() => tr("Not connected"),
+        None => &n.name,
+    };
     match n.wifi {
         Some(on) if n.wireless || n.name.is_empty() => {
             wide(ui, row[0], if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(Act::Open(What::Quick(Quick::Wifi))))
@@ -240,8 +246,10 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
     } else if st.net.networks.is_empty() {
         ui.empty(a, g::WIFI[4], tr("Looking for networks…"), "");
     } else {
-        let ask = st.wifi_ask.is_some() as u8 as f32 * 46.0;
-        ui.out.body = Some((a, st.net.networks.len() as f32 * 48.0 + ask));
+        let l = &st.net.networks;
+        let ask = l.iter().any(|w| st.wifi_ask.as_ref() == Some(&w.ssid)) as u8 as f32 * 46.0;
+        let heads = l.iter().any(|w| w.known) as u8 + l.iter().any(|w| !w.known) as u8;
+        ui.out.body = Some((a, heads as f32 * 28.0 + l.len() as f32 * ROW + ask));
     }
 }
 
@@ -327,24 +335,60 @@ pub fn body(ui: &mut Ui, q: Quick) {
     let mut a = ui.p.area();
     match q {
         Quick::Wifi => {
+            let mut before = None;
             for w in &st.net.networks {
-                let r = a.cut_top(48.0).inset(0.0, 2.0);
-                let ask = w.secure && !w.known;
-                ui.spot(r, &w.ssid, 12.0, if w.connected { Act::Disconnect } else { Act::Connect(w.ssid.clone(), ask) }).role = Role::Radio(w.connected);
-                let mut r = r.inset(12.0, 0.0);
-                ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
-                r.cut_left(12.0);
-                if w.secure {
-                    ui.p.icon(g::LOCK, r.cut_right(18.0), 11.0, c.faint);
+                if before.replace(w.known) != Some(w.known) {
+                    ui.text(if w.known { tr("Known networks") } else { tr("Other networks") }, a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
                 }
-                if w.connected {
-                    ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                    ui.text(tr("Connected"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
-                } else if st.net.failed.as_deref() == Some(&w.ssid) {
-                    ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 400, c.text);
-                    ui.text(tr("Could not connect"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.warn);
-                } else {
+                let r = a.cut_top(ROW).inset(0.0, 2.0);
+                let busy = st.net.joining.as_ref().filter(|x| x.0 == w.ssid).map(|x| x.1);
+                let failed = st.net.failed.as_ref().filter(|x| x.0 == w.ssid).map(|x| x.1);
+                // Windows has to ask for more than a password there.
+                let elsewhere = w.guard == Guard::Other && !w.known;
+                let (word, col) = match (busy, failed) {
+                    (Some(true), _) => (tr("Connecting…"), c.dim),
+                    (Some(false), _) => (tr("Disconnecting…"), c.dim),
+                    (_, Some(Why::Stays)) if w.connected => (tr("Could not disconnect"), c.warn),
+                    _ if w.connected => (tr("Connected"), c.dim),
+                    (_, Some(Why::Password)) => (tr("Could not connect. Is the password right?"), c.warn),
+                    (_, Some(Why::Gone)) => (tr("Could not connect. Is it still near?"), c.warn),
+                    (_, Some(Why::Unknown)) => (tr("Could not connect"), c.warn),
+                    _ if elsewhere => (tr("Set up in the Windows settings"), c.faint),
+                    _ => ("", c.dim),
+                };
+                if busy.is_none() {
+                    let ask = w.guard.password() && (!w.known || failed == Some(Why::Password));
+                    let act = match () {
+                        _ if w.connected => Act::Disconnect,
+                        _ if elsewhere => Act::Url("ms-settings:network-wifi".into()),
+                        _ => Act::Connect(w.ssid.clone(), ask),
+                    };
+                    let s = ui.spot(r, &w.ssid, 12.0, act);
+                    s.role = Role::Toggle(w.connected);
+                    s.detail = word.into();
+                    s.tip = Some(if w.connected { tr("Disconnect") } else { tr("Connect") }.into());
+                }
+                let mut r = r.inset(8.0, 0.0);
+                let i = r.cut_left(32.0);
+                let (disc, sign) = match w.connected {
+                    _ if busy.is_some() => (c.accent.alpha(0.35), c.text),
+                    true => (c.accent, c.on_accent),
+                    false => (c.track, c.text),
+                };
+                ui.p.circle(i.cx(), i.cy(), 16.0, disc);
+                // What is missing of the signal stays visible, or a weak one would be a dot beside the middle.
+                ui.p.icon(g::WIFI[4], i, 15.0, sign.alpha(0.3));
+                ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], i, 15.0, sign);
+                r.cut_left(12.0);
+                let lock = r.cut_right(18.0);
+                if !matches!(w.guard, Guard::Open | Guard::Owe) {
+                    ui.p.icon(g::LOCK, lock, 11.0, c.faint);
+                }
+                if word.is_empty() {
                     ui.text(&w.ssid, r, 13.0, 400, c.text);
+                } else {
+                    ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, if w.connected { 600 } else { 400 }, c.text);
+                    ui.text(word, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, col);
                 }
                 if st.wifi_ask.as_deref() == Some(&w.ssid) {
                     let mut f = a.cut_top(46.0).inset(0.0, 4.0);

@@ -574,7 +574,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
-    let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
+    use os::net::{Guard, Why};
+    let wifi = |s: &str, signal, guard, known, connected| os::net::Wifi { ssid: s.into(), signal, guard, known, connected, profile: String::new() };
     let bt = |id, name: &str, kind, connected, battery, sound| os::bluetooth::Device { id, name: name.into(), kind, connected, battery, sound };
     use os::bluetooth::Kind as Bt;
     st.net = os::net::Net {
@@ -584,9 +585,16 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         bars: 3,
         wifi: Some(true),
         bluetooth: Some(true),
-        networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
+        networks: vec![
+            wifi("Attic", 60, Guard::Wpa2, true, false),
+            wifi("Lighthouse", 90, Guard::Wpa2, true, true),
+            wifi("Harbour Guest", 70, Guard::Open, false, false),
+            wifi("Library", 40, Guard::Wpa3, false, false),
+            wifi("Office", 80, Guard::Other, false, false),
+        ],
         blocked: false,
-        failed: Some("Harbour Guest".into()),
+        joining: Some(("Attic".into(), true)),
+        failed: Some(("Harbour Guest".into(), Why::Gone)),
         devices: vec![
             bt(1, "Headphones", Bt::Headphones, true, Some(80), true),
             bt(2, "Keyboard", Bt::Keyboard, true, Some(10), false),

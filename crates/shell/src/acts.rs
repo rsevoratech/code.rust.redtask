@@ -291,11 +291,16 @@ impl App {
                     self.set_field(Some(Field::WifiPassword));
                     self.dirty |= topic::VIEW;
                 } else {
-                    self.st.wifi_ask = None;
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, None));
+                    self.set_field(None);
+                    self.forget_password();
+                    self.link_up(ssid, None);
                 }
             }
             Act::Disconnect => {
+                if let Some(w) = self.st.net.networks.iter().find(|w| w.connected) {
+                    (self.st.net.joining, self.st.net.failed) = (Some((w.ssid.clone(), false)), None);
+                }
+                self.dirty |= topic::NET;
                 let _ = self.to.net.send(net::Cmd::Disconnect);
             }
             Act::Output(id) => {
@@ -537,7 +542,7 @@ impl App {
             }
             Field::WifiPassword => {
                 if let Some(ssid) = self.st.wifi_ask.take() {
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(self.st.draft(f).to_string())));
+                    self.link_up(ssid, Some(self.st.draft(f).to_string()));
                 }
                 clear(self);
                 self.set_field(None);
@@ -585,6 +590,12 @@ impl App {
         }
     }
     /// Fields that hold a setting take effect when they are left.
+    /// Join a network, and say so at once: without a word people click again, and that makes Windows start over.
+    fn link_up(&mut self, ssid: String, password: Option<String>) {
+        (self.st.net.joining, self.st.net.failed) = (Some((ssid.clone(), true)), None);
+        let _ = self.to.net.send(net::Cmd::Connect(ssid, password));
+        self.dirty |= topic::NET;
+    }
     pub fn commit_field(&mut self) {
         let Some(f) = self.st.field else { return };
         let t = self.st.draft(f).trim().to_string();

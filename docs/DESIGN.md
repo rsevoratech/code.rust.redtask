@@ -228,6 +228,12 @@ Windows gives other programs the words of a notification but not its picture. Th
 `wpndatabase.db`; it is opened read-only, with the SQLite that comes with Windows, and only when there is a new notification. If that ever stops working, the icon of the app
 is shown instead.
 
+## Wi-Fi
+
+`platform/net.rs` asks Windows to join or leave a network and then waits for its notification; after a while without one it looks for itself. A second
+request for the same network is dropped, because Windows would cancel the first and start over. The list is sorted by name, with the saved networks first,
+so that no row moves under the pointer. A new password is on trial until it has worked; otherwise what was saved before is put back.
+
 ## Bluetooth
 
 Windows has no call to connect a paired device. What has sound has a driver for it, though, and that takes two requests, `KSPROPERTY_ONESHOT_RECONNECT`
