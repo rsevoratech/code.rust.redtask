@@ -352,6 +352,7 @@ impl App {
         a.let_care();
         a.arrived();
         a.show_film();
+        a.banners();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
@@ -1717,10 +1718,15 @@ impl App {
 
     fn notes(&mut self, e: notify::Event) {
         match e {
-            notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::Denied => {
+                self.st.notes_denied = true;
+                self.banners();
+            }
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                // There may be an app among them that Windows has only just met.
+                self.banners();
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
@@ -1731,6 +1737,18 @@ impl App {
             }
         }
         self.dirty |= topic::NOTES;
+    }
+    /// Each notification is shown once: here if it can be, or else by Windows. Trying Red Task out changes nothing there.
+    fn banners(&self) {
+        if self.run.hands_off || self.run.trial {
+            return;
+        }
+        let a = &self.st.cfg.alerts;
+        if a.alone && a.in_pill && !self.st.notes_denied {
+            os::banners::hide(&self.st.notes.iter().map(|n| n.aumid.clone()).collect::<Vec<_>>());
+        } else {
+            os::banners::give_back();
+        }
     }
     pub fn quiet(&self) -> bool {
         self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
@@ -2077,6 +2095,9 @@ impl App {
         if cares(&now) && (!cares(&was) || was.care.by_itself != now.care.by_itself) {
             self.after(Tick::Care, 0);
         }
+        if was.alerts != now.alerts {
+            self.banners();
+        }
         if was.film != now.film {
             self.show_film();
         }
@@ -2154,6 +2175,9 @@ impl App {
         tray::stop();
         self.screens.clear();
         if !self.run.trial {
+            if !self.run.hands_off {
+                os::banners::give_back();
+            }
             taskbar::give_back(Duration::from_secs(2));
         }
     }

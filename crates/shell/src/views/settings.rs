@@ -312,7 +312,9 @@ fn rows(l: &mut List, p: Page) {
             if st.notes_denied {
                 l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
             }
-            l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
+            if cfg.alerts.in_pill {
+                l.toggle(tr("Only in Red Task"), tr("Windows shows no pop-ups of its own, except for alarms. They come back when Red Task ends"), cfg.alerts.alone, |c| c.alerts.alone ^= true);
+            }
         }
         Page::Keys => {
             l.section(tr("Taken over from Windows"));

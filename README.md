@@ -39,6 +39,9 @@ screen, at the bottom or at the top, and always in the middle, whatever is on it
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
 sides.
 
+**Notifications come once.** Red Task shows them, so it switches off the pop-ups of Windows, app by app, and puts everything back as it was when it ends, even after
+a crash. Alarms keep theirs, because their buttons are on them. Settings → Notifications has a switch for it.
+
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
 three speeds.

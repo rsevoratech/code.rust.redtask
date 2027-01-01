@@ -338,6 +338,7 @@ In `%LOCALAPPDATA%\Red Task` (or the folder in `SMOOTH_HOME`):
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json` | the last plan limits Claude Code reported |
+| `banners.json` | there only while Red Task alone shows notifications: what Windows was set to for each app before, so that it can be put back |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
 
 Every file is written next to the old one and then swapped in, so a power cut leaves either the old or the new version.
