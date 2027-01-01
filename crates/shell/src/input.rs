@@ -83,14 +83,12 @@ impl App {
 
     /// The pointer moved on screen `n`; if the bar is away, see whether it is being called.
     fn at_the_edge(&mut self, n: usize) {
-        // What is full screen has the edge to itself: a video has buttons there, and in a game the
-        // pointer goes anywhere without being seen.
-        if self.covered.contains(&self.screens[n].m.id) {
-            return;
-        }
+        // A video has buttons down there, so over what is full screen the pointer has to mean it. A game leaves no thread.
+        let full = self.full(self.screens[n].m.id);
+        let rest = |ms| if full { 350 } else { ms };
         if self.at_top(&self.screens[n]) && self.screens[n].notch == Some(false) && !self.waiting(Tick::Drop) {
             // Long enough for a pointer on its way to a tab of the window there.
-            self.after(Tick::Drop, 160);
+            self.after(Tick::Drop, rest(160));
         }
         let s = &self.screens[n];
         // The island at the top is far from the edge that calls the bar.
@@ -98,8 +96,10 @@ impl App {
             return;
         }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
-        self.screens[n].touched(&self.st, self.motion, x);
-        self.after(Tick::Reveal, 30);
+        if !full {
+            self.screens[n].touched(&self.st, self.motion, x);
+        }
+        self.after(Tick::Reveal, rest(30));
     }
     fn moved(&mut self, h: isize, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };

@@ -609,13 +609,13 @@ impl App {
                 }
             }
             Tick::Reveal => {
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
+                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.shut(s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
                     self.look_around();
                 }
             }
             Tick::Drop => {
-                if let Some(s) = self.screens.iter().find(|s| s.notch == Some(false) && !self.covered.contains(&s.m.id) && self.at_top(s)) {
+                if let Some(s) = self.screens.iter().find(|s| s.notch == Some(false) && !self.shut(s.m.id) && self.at_top(s)) {
                     self.revealed_top = Some(s.m.id);
                     self.look_around();
                 }
@@ -1422,9 +1422,10 @@ impl App {
             }
             self.dirty |= topic::CLOCK;
         }
+        self.covered = covered;
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
-            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
+            let near = !self.shut(m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
             if !near && !busy {
                 self.revealed = None;
@@ -1433,22 +1434,28 @@ impl App {
             }
         }
         if let Some(m) = self.revealed_top {
-            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near_top(s));
+            let near = !self.shut(m) && self.screens.iter().any(|s| s.m.id == m && self.near_top(s));
             if near || self.shown.panel.is_some() || self.shown.menu.is_some() {
                 self.after(Tick::Look, 400);
             } else {
                 self.revealed_top = None;
             }
         }
-        self.covered = covered;
         self.aside();
+    }
+    /// Is there a game on that screen? It has the edges to itself: the pointer goes anywhere in it without being seen.
+    fn shut(&self, monitor: isize) -> bool {
+        self.game && self.covered.contains(&monitor)
+    }
+    pub fn full(&self, monitor: isize) -> bool {
+        self.covered.contains(&monitor)
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
-            let full = self.covered.contains(&id);
-            self.screens[n].keep_off(&self.st, full);
+            let (full, shut) = (self.full(id), self.shut(id));
+            self.screens[n].keep_off(&self.st, full, shut);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
@@ -1476,7 +1483,7 @@ impl App {
             let over = s.notch == Some(true) && matches!(self.hover, Some((w, Slot::Bar(Island::Top), _)) if w == s.input);
             let notch = s.notch.map(|out| {
                 let away = full || self.reached_top.contains(&id);
-                !away || hangs || self.revealed_top == Some(id) && !full || over && !full || out && menu
+                !away || hangs || self.revealed_top == Some(id) && !shut || over && !shut || out && menu
             });
             if over && notch == Some(true) {
                 self.after(Tick::Look, 400);

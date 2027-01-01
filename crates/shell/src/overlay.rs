@@ -179,6 +179,8 @@ pub struct Overlay {
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
+    /// Something is full screen there, so the thread at the edge is as thin as can be.
+    thin: bool,
     hide_at: Option<Instant>,
 }
 
@@ -238,6 +240,7 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: false,
+            thin: false,
             hide_at: None,
         };
         win::visible(show, true);
@@ -550,7 +553,7 @@ impl Overlay {
         let mut v: Vec<_> = vec![];
         if self.side != Side::Here && !self.kept_off {
             // A thread at the edge brings the bar back.
-            let strip = (2.0 * k).round().max(2.0) as i32;
+            let strip = if self.thin { 1 } else { (2.0 * k).round().max(2.0) as i32 };
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
         }
@@ -752,9 +755,10 @@ impl Overlay {
         win::raise(self.show);
         win::raise(self.input);
     }
-    /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
-    pub fn keep_off(&mut self, st: &State, on: bool) {
-        if std::mem::replace(&mut self.kept_off, on) != on {
+    /// Take as little of the edge as possible from what is full screen, and nothing at all from a game: neither the
+    /// pointer nor clicks end up with us there.
+    pub fn keep_off(&mut self, st: &State, full: bool, game: bool) {
+        if (std::mem::replace(&mut self.thin, full), std::mem::replace(&mut self.kept_off, game)) != (full, game) {
             self.mask(st);
         }
     }
