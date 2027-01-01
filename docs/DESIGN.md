@@ -207,6 +207,17 @@ reaches it), whether the pointer called it back, whether something of it is open
 - To notice windows that come close, Red Task listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
 
+### The island at the top
+
+With `bar.notch` there is one more island, `Island::Top`, which is never in the row: `layout::islands` hangs it at the top, and the bar does not know of it.
+`Overlay::notch` says whether it is out, apart from `Side`, which is about the bar alone. Windows at the top send the one away, windows at the bottom the other.
+It never says anything by itself: messages come in the pill, once.
+
+- Its glass is docked (`Glass::dock`): plain colour, a rounded rectangle that goes on above the screen, so its upper corners are never seen, and a small curve on
+  either side. It comes and goes without swinging, or a gap would open at the edge.
+- Only a short line of one pixel in the middle of the edge calls it, after 160 ms: windows have their tabs up there.
+- Pointed at, it turns into `What::Hub`, which goes away with the pointer; clicked, the same one stays.
+
 ## Moving windows
 
 A preview dragged out of the bar becomes a card of its own (`Overlay::haul`). It follows the pointer without a spring, on every

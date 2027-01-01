@@ -3,6 +3,7 @@ pub mod bar;
 pub mod care;
 pub mod clips;
 pub mod home;
+pub mod hub;
 pub mod menu;
 pub mod quick;
 pub mod settings;
@@ -50,6 +51,7 @@ pub mod topic {
 pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
+        What::Hub => tr("Controls").into(),
         What::Home => tr("Home").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
@@ -75,6 +77,7 @@ pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
+        What::Island(I::Top) => MEDIA | CLOCK | ICONS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
@@ -88,6 +91,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
+        What::Hub => MEDIA | SOUND | NET | POWER | CLOCK | ICONS | VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
@@ -145,6 +149,7 @@ pub fn key(st: &State, w: &What) -> Key {
             String::new(),
         ),
         What::Island(I::Spotify) => (format!("spotify{}", st.spotify.as_ref().map_or("", |t| t.title.as_str())), String::new()),
+        What::Island(I::Top) => (format!("top{}", st.track.as_ref().is_some_and(|t| t.playing)), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
@@ -161,6 +166,7 @@ pub fn key(st: &State, w: &What) -> Key {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
+        What::Hub => hub::size(st, ctx),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
@@ -202,6 +208,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
 pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
+        What::Hub => hub::draw(ui),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),

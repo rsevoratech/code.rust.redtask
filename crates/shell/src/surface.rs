@@ -8,7 +8,7 @@ use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
-use smooth_core::config::Edge;
+use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
@@ -782,6 +782,9 @@ impl Surface {
         let glass = Glass::new(cx.gfx, overlay)?;
         if matches!(what, What::Menu(_)) {
             glass.over()?;
+        }
+        if matches!(what, What::Hub | What::Island(Island::Top)) {
+            glass.dock()?;
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;

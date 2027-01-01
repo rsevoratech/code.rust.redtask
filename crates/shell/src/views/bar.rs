@@ -8,11 +8,13 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, Island};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
-use smooth_core::i18n::{plural, tr, weekday_short};
+use smooth_core::i18n::{month, plural, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
+/// The island at the top of the screen.
+pub const NOTCH_H: f32 = 38.0;
 pub const SLOT: f32 = 42.0;
 /// How much longer the volume slider makes its island, with the space around it, and the least that is of any use.
 pub const SLIDER: f32 = 116.0;
@@ -61,7 +63,11 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let h = match i {
+        Island::Pill => pill_height(st),
+        Island::Top => NOTCH_H,
+        _ => H,
+    };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
@@ -69,6 +75,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 fn pill_height(st: &State) -> f32 {
     match st.pill() {
         Pill::Toast => 62.0,
+
         _ => PILL_H,
     }
 }
@@ -79,6 +86,10 @@ pub fn draw(ui: &mut Ui, i: Island) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
+        if i == Island::Top {
+            // It is a part of the frame of the screen; light in the shape of a pill would look lost on it.
+            s.glow = None;
+        }
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
@@ -141,6 +152,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::Care => w("Care"),
+        Island::Top => Some((tr("Controls").to_string(), Act::Toggle(What::Hub))),
         Island::Status | Island::Apps | Island::Volume | Island::Spotify => None,
     }
 }
@@ -355,6 +367,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let day = Date::of(st.now);
     match i {
         Island::Pill => return pill(f, st),
+        Island::Top => return top(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Volume => return volume(f, st, ctx.slider),
         Island::Spotify => return spotify(f, st),
@@ -648,6 +661,34 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
     let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
+}
+
+/// The time, between the cover and the sound of what is playing. The title is in the pill already.
+fn top(f: &mut Flow, st: &State) {
+    let (c, day) = (f.c, Date::of(st.now));
+    let song = st.track.as_ref().filter(|t| t.playing);
+    f.gap(if song.is_some() { 8.0 } else { 20.0 });
+    if let Some(t) = song {
+        f.add(24.0, |ui, r| {
+            let r = r.center(24.0, 24.0);
+            match &st.cover {
+                Some(k) => ui.p.image(&k.1, r, 7.0, 1.0),
+                None => ui.picture(&IconRef::App(t.app.clone()), r),
+            }
+        });
+        f.gap(18.0);
+    }
+    f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+    f.gap(10.0);
+    let month: String = month(day.m).chars().take(3).collect();
+    f.text(&format!("{} {} {month}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+    if song.is_some() && st.cfg.look.wave {
+        f.gap(18.0);
+        f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 18.0), music_color(st))));
+        f.gap(14.0);
+    } else {
+        f.gap(20.0);
+    }
 }
 
 fn pill(f: &mut Flow, st: &State) {

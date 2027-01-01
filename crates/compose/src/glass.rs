@@ -3,7 +3,7 @@
 //! The shape is five numbers in one property set. Springs run on those numbers inside the
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::effect::Effect;
-use crate::gfx::Gfx;
+use crate::gfx::{Gfx, Layer};
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -140,15 +140,34 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// It hangs at the top of the screen, with a curve on either side.
+    docked: Cell<bool>,
+    flares: RefCell<Vec<Layer>>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
+/// How far glass that hangs at the top of the screen goes on above it, so that nobody sees round corners there, and how
+/// wide the curve is that leads from the edge of the screen into its sides.
+const CAP: f32 = 64.0;
+pub const FLARE: f32 = 12.0;
+
+const POS: &HSTRING = h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay - g.c, 0)");
+const SIZE: &HSTRING = h!("Vector2(g.w, g.h + g.c)");
+
+/// The colour of glass at the top of the screen.
+pub fn hanging(p: &Palette) -> Color {
+    if p.dark {
+        Color { r: 0.03, g: 0.03, b: 0.04, a: 1.0 }
+    } else {
+        Color { a: 1.0, ..p.solid }
+    }
+}
 
 impl Glass {
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
         let c = &gfx.compositor;
         let props = c.CreatePropertySet()?;
-        for n in NAMES.iter().chain(&[h!("ax"), h!("ay")]) {
+        for n in NAMES.iter().chain(&[h!("ax"), h!("ay"), h!("c")]) {
             props.InsertScalar(n, 0.0)?;
         }
         let expr = |e: &HSTRING| -> Result<ExpressionAnimation> {
@@ -156,10 +175,10 @@ impl Glass {
             x.SetReferenceParameter(h!("g"), &props)?;
             Ok(x)
         };
-        const POS: &str = "Vector2(g.px - g.w * g.ax, g.py - g.h * g.ay)";
-        let pos2 = expr(&HSTRING::from(POS))?;
-        let pos3 = expr(&HSTRING::from("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?;
-        let size = expr(h!("Vector2(g.w, g.h)"))?;
+        // `c` is what goes on above the screen; 0 for glass that floats.
+        let pos2 = expr(h!("Vector2(g.px - g.w * g.ax, g.py - g.h * g.ay - g.c)"))?;
+        let pos3 = expr(POS)?;
+        let size = expr(SIZE)?;
         let radius = expr(h!("Vector2(Min(g.r, g.h / 2), Min(g.r, g.h / 2))"))?;
 
         let geo = c.CreateRoundedRectangleGeometry()?;
@@ -224,7 +243,40 @@ impl Glass {
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            docked: Cell::new(false),
+            flares: RefCell::new(vec![]),
         })
+    }
+
+    /// Hang it at the top of the screen. Call it before `style`.
+    pub fn dock(&self) -> Result<()> {
+        self.docked.set(true);
+        self.rim.SetIsVisible(false)
+    }
+    /// What glass at the top of the screen is made of: one plain colour, as if it were a part of the frame.
+    fn hang(&self, col: Color, scale: f32) -> Result<()> {
+        self.props.InsertScalar(h!("c"), (CAP * scale).round())?;
+        self.backdrop.SetBrush(&self.gfx.compositor.CreateColorBrushWithColor(ui_color(col))?)?;
+        self.tint.SetIsVisible(false)?;
+        let q = (FLARE * scale).round();
+        let kids = self.root.Children()?;
+        for f in self.flares.borrow_mut().drain(..) {
+            kids.Remove(&f.visual)?;
+        }
+        for left in [true, false] {
+            let l = self.gfx.layer()?;
+            // One pixel lies on the glass itself, so that no light comes through between them.
+            l.paint(q + 1.0, q, 1.0, |p| {
+                let (centre, seam) = if left { (0.0, q) } else { (q + 1.0, 0.0) };
+                p.arc(centre, q, q * 1.5, q, 0.0, 1.0, col);
+                p.fill(rect(seam, 0.0, 1.0, q), 0.0, col);
+            })?;
+            let x = if left { format!("g.px - g.w * g.ax - {q}") } else { "g.px + g.w * (1 - g.ax) - 1".into() };
+            l.visual.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3({x}, g.py - g.h * g.ay, 0)")))?)?;
+            kids.InsertAbove(&l.visual, &self.near)?;
+            self.flares.borrow_mut().push(l);
+        }
+        Ok(())
     }
 
     /// For glass that lies on other glass. The live backdrop only knows what is behind the window, so
@@ -270,14 +322,14 @@ impl Glass {
         }
         // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
-        if let Backdrop::Wallpaper(_) = s.backdrop {
+        if matches!(s.backdrop, Backdrop::Wallpaper(_)) && !self.docked.get() {
             self.backdrop.StopAnimation(h!("Offset"))?;
             self.backdrop.StopAnimation(h!("Size"))?;
             self.backdrop.SetOffset(Vector3::default())?;
             self.backdrop.SetSize(self.rim.Size()?)?;
         } else {
-            self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
-            self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
+            self.backdrop.StartAnimation(h!("Offset"), &expr(POS)?)?;
+            self.backdrop.StartAnimation(h!("Size"), &expr(SIZE)?)?;
         }
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
@@ -299,8 +351,11 @@ impl Glass {
         for (v, brush, shade) in [(&self.near, &s.near, NEAR), (&self.far, &s.far, FAR)] {
             v.SetBrush(brush)?;
             let (r, down) = ((shade.reach * s.scale).round(), (shade.drop * s.scale).round());
-            v.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {down}, 0)")))?)?;
-            v.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)?;
+            v.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - g.c - {r} + {down}, 0)")))?)?;
+            v.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + g.c + {})", r * 2.0, r * 2.0)))?)?;
+        }
+        if self.docked.get() {
+            self.hang(hanging(p), s.scale)?;
         }
         let (from, over) = (RISES.0 * s.scale, RISES.1 * s.scale);
         self.far.StartAnimation(h!("Opacity"), &expr(&HSTRING::from(format!("Clamp((g.h - {from}) / {over}, 0, 1)")))?)
@@ -389,7 +444,8 @@ impl Glass {
             return Ok(());
         }
         let r = self.target().rect;
-        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
+        let y = if self.docked.get() { r.y } else { r.cy() };
+        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: y, Z: 0.0 })?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
     }
     /// Rise towards the pointer by `dy` pixels; 0 to lie down again.

@@ -85,7 +85,16 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if self.covered.contains(&self.screens[n].m.id) {
+            return;
+        }
+        if self.at_top(&self.screens[n]) && self.screens[n].notch == Some(false) && !self.waiting(Tick::Drop) {
+            // Long enough for a pointer on its way to a tab of the window there.
+            self.after(Tick::Drop, 160);
+        }
+        let s = &self.screens[n];
+        // The island at the top is far from the edge that calls the bar.
+        if s.side == Side::Here || self.waiting(Tick::Reveal) || s.notch.is_some() && !self.at_edge(s) {
             return;
         }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
@@ -128,7 +137,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.still() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && !matches!(i, Island::Pill | Island::Top) && self.still() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -356,10 +365,13 @@ impl App {
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
+        } else if self.shown.panel.is_none() && hit.is_some_and(|h| h.1 == Slot::Bar(Island::Top)) {
+            self.after(Tick::Tip, 180);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
     }
+
     fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
         if self.shown.tip.take().is_some() {
@@ -375,6 +387,12 @@ impl App {
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
+        match &self.shown.panel {
+            None if slot == Slot::Bar(Island::Top) => return self.open_soft(What::Hub, mon, r),
+            // A word about a button must not close what the button is on.
+            Some(p) if p.what == What::Hub && self.soft => return,
+            _ => {}
+        }
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
             if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
                 if self.soft || self.shown.panel.is_none() {
@@ -652,7 +670,7 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].point(x, y);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status | Island::Volume)));
+        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Hub | What::Island(Island::Top | Island::Pill | Island::Status | Island::Volume)));
         if bar {
             // Fine wheels send many small steps.
             self.turned += delta;

@@ -184,6 +184,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::Care => tr("Care"),
+        Island::Top => tr("Island at the top"),
     }
 }
 
@@ -237,6 +238,9 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            if cfg.bar.edge == Edge::Bottom {
+                l.toggle(tr("Island at the top"), tr("Point at it for music, brightness and volume"), cfg.bar.notch, |c| c.bar.notch ^= true);
+            }
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             l.pick(
                 tr("Hide by itself"),

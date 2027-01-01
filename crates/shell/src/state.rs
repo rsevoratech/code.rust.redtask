@@ -41,6 +41,8 @@ pub type Cover = (Arc<Pixels>, Rc<Bitmap>, Option<Color>);
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Island(Island),
+    /// The island at the top of the screen, pointed at: the song, the light and the volume.
+    Hub,
     Home,
     Start,
     Code,
@@ -632,6 +634,10 @@ impl State {
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
+    }
+    /// Is there an island at the top of the screen?
+    pub fn notch(&self) -> bool {
+        self.cfg.bar.notch && self.cfg.bar.edge == smooth_core::config::Edge::Bottom
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();

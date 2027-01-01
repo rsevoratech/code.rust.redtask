@@ -39,6 +39,9 @@ screen, at the bottom or at the top, and always in the middle, whatever is on it
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
 sides.
 
+**An island at the top** of the screen has the time and what is playing. Point at it for the song, brightness and volume. It makes way for windows that reach
+it and comes back when you touch the middle of the upper edge. Settings → Bar has a switch for it.
+
 **Notifications come once.** Red Task shows them, so it switches off the pop-ups of Windows, app by app, and puts everything back as it was when it ends, even after
 a crash. Alarms keep theirs, because their buttons are on them. Settings → Notifications has a switch for it.
 

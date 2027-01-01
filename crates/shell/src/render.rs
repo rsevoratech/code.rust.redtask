@@ -67,7 +67,12 @@ pub fn run(args: &[String]) -> Result<()> {
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
-            let (w, h, px) = paint(&gfx, &st, &list, scale, if name == "bar-slider" { views::bar::SLIDER } else { 0.0 })?;
+            let screen = match name {
+                "screen" => Some(What::Island(Island::Top)),
+                "screen-hub" => Some(What::Hub),
+                _ => None,
+            };
+            let (w, h, px) = paint(&gfx, &st, &list, scale, if name == "bar-slider" { views::bar::SLIDER } else { 0.0 }, screen)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -89,6 +94,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.order.retain(|i| !matches!(i, Island::Github | Island::Wallpaper));
             return Some(vec![]);
         }
+        "screen" | "screen-hub" => return Some(vec![]),
+        "hub" => What::Hub,
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -424,11 +431,22 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, slider: f32) -> Result<(u32, u32, Vec<u8>)> {
+/// From the edge of the screen, as `Glass` does it.
+fn hanging(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+    let (col, q) = (smooth_compose::glass::hanging(&st.pal), smooth_compose::glass::FLARE);
+    p.fill(rect(r.x, -60.0, r.w, r.h + 60.0), radius, col);
+    for (x, centre) in [(r.x - q, r.x - q), (r.right(), r.right() + q)] {
+        p.clip(rect(x, 0.0, q, q));
+        p.arc(centre, q, q * 1.5, q, 0.0, 1.0, col);
+        p.unclip();
+    }
+}
+/// `screen`: all of it instead of the bar alone, with this at the top.
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, slider: f32, screen: Option<What>) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, slider, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
-        None => (1920.0, 130.0),
+        None => (1920.0, if screen.is_some() { ctx.h } else { 130.0 }),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -442,17 +460,29 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, slider: f32) -> R
         }
         match list.first() {
             None => {
-                let all = layout::islands(st, sh, &mut ctx, None);
+                let grown = screen.as_ref().filter(|w| **w == What::Hub).map(|w| (Island::Top, views::size(st, sh, ctx, w)));
+                let all = layout::islands(st, sh, &mut ctx, grown);
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
-                    let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    let what = screen.clone().filter(|_| i == Island::Top).unwrap_or(What::Island(i));
+                    if i != Island::Top {
+                        glass(p, st, r, views::radius(&what, r.h));
+                    } else if screen.is_some() {
+                        hanging(p, st, r, views::radius(&what, r.h));
+                    } else {
+                        continue;
+                    }
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
-                let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                let mut r = rect(40.0, 40.0, w - 80.0, h - 80.0);
+                if matches!(x, What::Hub | What::Island(Island::Top)) {
+                    r.y = 0.0;
+                    hanging(p, st, r, views::radius(x, r.h));
+                } else {
+                    glass(p, st, r, views::radius(x, r.h));
+                }
                 view(p, st, ctx, x, r);
             }
         }

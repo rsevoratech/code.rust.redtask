@@ -98,6 +98,8 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Care,
+    /// At the top of the screen, never in the row; `Bar::notch` switches it on.
+    Top,
 }
 
 impl Island {
@@ -116,10 +118,11 @@ impl Island {
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
+        Island::Top,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Status | Island::Top)
     }
 }
 
@@ -184,6 +187,8 @@ pub struct Bar {
     pub order: Vec<Island>,
     pub all_screens: bool,
     pub hide: Hide,
+    /// An island for the song, the light and the volume hangs at the top of the screen while the bar is at the bottom.
+    pub notch: bool,
     /// Only while the bar never hides.
     pub reserve_space: bool,
     pub magnify: bool,
@@ -337,6 +342,7 @@ impl Default for Bar {
             order: vec![Disk, Memory, Cpu, Volume, Status, Pill, Apps, Spotify, Care],
             all_screens: true,
             hide: Hide::Never,
+            notch: true,
             reserve_space: true,
             magnify: true,
             labels: true,
@@ -439,7 +445,7 @@ impl Config {
     }
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
-        self.bar.order.retain(|i| seen.insert(*i));
+        self.bar.order.retain(|i| *i != Island::Top && seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
@@ -479,7 +485,8 @@ mod tests {
     }
     #[test]
     fn one_bad_value_costs_one_value() {
-        let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
+        let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"top\", \"cpu\"]\n");
+        assert!(!c.bar.order.contains(&Island::Top), "it has its own switch");
         assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", Size::Normal));
         for must in [Island::Pill, Island::Apps, Island::Status] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);

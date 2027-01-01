@@ -2,7 +2,7 @@
 //! what the change touched. Between events it sleeps.
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
-use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{grows_from, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot, CALL};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
@@ -57,6 +57,8 @@ pub enum Tick {
     /// What is being dragged hangs straight again.
     Level,
     Reveal,
+    /// The same for the island at the top.
+    Drop,
     /// Is the window on the pointer still wanted there?
     Haul,
     /// Icons of what is being started hop again.
@@ -190,6 +192,9 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    /// The same two about the island at the top.
+    reached_top: Vec<isize>,
+    revealed_top: Option<isize>,
     pub game: bool,
     visible: bool,
     listening: bool,
@@ -307,6 +312,8 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            reached_top: vec![],
+            revealed_top: None,
             game: false,
             visible: true,
             listening: false,
@@ -507,7 +514,7 @@ impl App {
             self.to.spotify = Some(media::start(self.link.post(Msg::Spotify), Some(media::SPOTIFY)));
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let home = matches!(self.panel(), Some(What::Home | What::Hub));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
@@ -550,7 +557,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if matches!(self.panel(), Some(What::Home | What::Hub)) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let top = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -604,6 +611,12 @@ impl App {
             Tick::Reveal => {
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
+                    self.look_around();
+                }
+            }
+            Tick::Drop => {
+                if let Some(s) = self.screens.iter().find(|s| s.notch == Some(false) && !self.covered.contains(&s.m.id) && self.at_top(s)) {
+                    self.revealed_top = Some(s.m.id);
                     self.look_around();
                 }
             }
@@ -1376,7 +1389,11 @@ impl App {
         let front = wins::foreground();
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
+        self.reached_top.clear();
         for s in &self.screens {
+            if s.notch.is_some() && self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.top())) {
+                self.reached_top.push(s.m.id);
+            }
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
             if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
                 self.reached.push(s.m.id);
@@ -1415,6 +1432,14 @@ impl App {
                 self.after(Tick::Look, 400);
             }
         }
+        if let Some(m) = self.revealed_top {
+            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near_top(s));
+            if near || self.shown.panel.is_some() || self.shown.menu.is_some() {
+                self.after(Tick::Look, 400);
+            } else {
+                self.revealed_top = None;
+            }
+        }
         self.covered = covered;
         self.aside();
     }
@@ -1439,16 +1464,27 @@ impl App {
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            // What hangs from the island at the top does not need the bar.
+            let hangs = panel == Some(false) && self.panel().and_then(grows_from) == Some(Island::Top);
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
-                used: panel == Some(false) && !shot || panel.is_none() && menu,
+                used: panel == Some(false) && !shot && !hangs || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
-            if s.side != side {
+            let over = s.notch == Some(true) && matches!(self.hover, Some((w, Slot::Bar(Island::Top), _)) if w == s.input);
+            let notch = s.notch.map(|out| {
+                let away = full || self.reached_top.contains(&id);
+                !away || hangs || self.revealed_top == Some(id) && !full || over && !full || out && menu
+            });
+            if over && notch == Some(true) {
+                self.after(Tick::Look, 400);
+            }
+            let s = &self.screens[n];
+            if (s.side, s.notch) != (side, notch) {
                 let from = self.along(&self.screens[n]);
-                self.screens[n].step_aside(&self.st, self.motion, side, from);
+                self.screens[n].step_aside(&self.st, self.motion, side, notch, from);
                 self.dirty |= topic::CLOCK;
             }
             if pointed {
@@ -1485,6 +1521,19 @@ impl App {
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
+    }
+    /// Is the pointer where it calls the island at the top?
+    pub fn at_top(&self, s: &Overlay) -> bool {
+        self.below_top(s).is_some_and(|(x, y)| x <= CALL + 10.0 && y <= 4.0)
+    }
+    fn near_top(&self, s: &Overlay) -> bool {
+        self.below_top(s).is_some_and(|(x, y)| x < 260.0 && y < 80.0)
+    }
+    /// How far the pointer is from the middle of the edge at the top, if it is on that screen.
+    fn below_top(&self, s: &Overlay) -> Option<(f32, f32)> {
+        let (x, y) = self.pointer();
+        let p = s.point(x - s.m.x, y - s.m.y);
+        (util::monitor_at(x, y) == s.m.id).then_some(((p.0 - s.ctx.w / 2.0).abs(), p.1))
     }
     fn near(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
@@ -1543,6 +1592,7 @@ impl App {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
             What::Windows(_) => Island::Apps,
+            What::Hub => Island::Top,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
@@ -1550,6 +1600,9 @@ impl App {
             s.island(island).or_else(|| s.island(Island::Pill))
         });
         let fresh = self.panel() != Some(&what);
+        if what == What::Hub {
+            let _ = self.to.light.send(power::Cmd::Refresh);
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
@@ -1576,6 +1629,9 @@ impl App {
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
         self.prepare_tabs(&what);
+        if what == What::Hub {
+            let _ = self.to.light.send(power::Cmd::Refresh);
+        }
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -2056,7 +2112,7 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.notch != now.bar.notch || was.bar.all_screens != now.bar.all_screens {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
