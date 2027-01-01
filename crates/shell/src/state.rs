@@ -14,6 +14,7 @@ use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
 use smooth_platform as os;
+pub use smooth_platform::film::Showing;
 use smooth_platform::image::Pixels;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -225,6 +226,11 @@ pub enum Act {
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
+    /// Show this video in front of the wallpaper.
+    Film(String),
+    FilmOn(bool),
+    /// Choose a video of one's own.
+    FilmAdd,
     ScreenDay(i64),
     Url(String),
     Reveal(String),
@@ -462,6 +468,11 @@ pub struct State {
     pub care: Care,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
+    /// Videos to choose from.
+    pub films: Vec<String>,
+    pub film: Showing,
+    /// One is being got ready.
+    pub film_busy: bool,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
 
@@ -547,6 +558,9 @@ impl State {
             care: Care::default(),
             wallpaper: None,
             wallpapers: vec![],
+            films: vec![],
+            film: Showing::Nothing,
+            film_busy: false,
             recent: vec![],
             timer: None,
             tab: Tab::Stash,

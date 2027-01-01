@@ -683,6 +683,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
     st.wallpapers = os::wallpaper::choices(12);
+    st.films = std::env::var("SMOOTH_FILM").into_iter().collect();
+    if let Some(f) = st.films.first() {
+        (st.cfg.film.on, st.cfg.film.path, st.film) = (true, f.clone(), Showing::Playing);
+    }
     st.towns = vec![];
     st
 }

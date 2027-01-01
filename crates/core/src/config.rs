@@ -137,6 +137,7 @@ pub struct Config {
     pub feeds: Feeds,
     pub ai: Ai,
     pub care: Care,
+    pub film: Film,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -267,6 +268,14 @@ pub struct Ai {
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Seat>,
+}
+
+/// A video in front of the wallpaper. The wallpaper itself is never changed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Film {
+    pub on: bool,
+    pub path: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -414,6 +423,7 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
             care: section(&t, "care"),
+            film: section(&t, "film"),
         };
         // Written before there was Care, which takes the place of the AI limits. Those are still in the settings.
         if t.contains_key("bar") && !t.contains_key("care") && !c.bar.order.contains(&Island::Care) {

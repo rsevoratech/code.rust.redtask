@@ -71,7 +71,13 @@ pub enum Msg {
     Agents(Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
-    Wallpapers(Vec<String>),
+    /// Pictures and videos.
+    Wallpapers(Vec<String>, Vec<String>),
+    /// What the video is doing, from the process with this id.
+    Film(u32, os::film::Showing),
+    FilmBusy,
+    /// A new one is there, or could not be made.
+    FilmMade(Option<String>),
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
@@ -432,7 +438,7 @@ pub fn recent(link: &Link) {
 }
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
-    thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
+    thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60), os::film::choices())));
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
@@ -626,7 +632,7 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
 pub fn choose_icon(link: &Link, id: String) {
     let link = link.clone();
     thread("icon", move || {
-        if let Some(p) = crate::pick::file() {
+        if let Some(p) = crate::pick::file(tr("Picture"), "*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp") {
             link.send(Msg::ChosenIcon(id, p));
         }
     });

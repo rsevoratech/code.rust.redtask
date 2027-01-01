@@ -23,6 +23,9 @@ pub fn load(key: &str) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();
     }
+    if let Some(p) = key.strip_prefix("film:") {
+        return apps::preview(p, 280);
+    }
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();
     }

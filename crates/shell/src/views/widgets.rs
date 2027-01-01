@@ -37,7 +37,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Care => super::care::size(st, max),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
-            Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Wallpaper => (440.0, 560.0f32.min(max)),
             Island::Apps => {
                 let n = st.tasks.len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -60,6 +60,29 @@ fn tabs<'s>(st: &'s State, id: &str) -> Vec<(isize, usize, &'s smooth_platform::
     } else {
         vec![]
     }
+}
+/// The switch for the video in front of the wallpaper, and what the video is doing.
+fn moving(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let f = &st.cfg.film;
+    let (word, col) = match st.film {
+        _ if !f.on => (tr("Off. Your own picture is showing"), c.dim),
+        Showing::Failed => (tr("This video cannot be played"), c.warn),
+        Showing::Battery => (tr("Resting to save the battery"), c.dim),
+        Showing::Resting => (tr("Resting while nobody sees it"), c.dim),
+        Showing::Playing => (tr("Playing. Your own picture stays behind it"), c.dim),
+        Showing::Nothing => (tr("Starting…"), c.dim),
+    };
+    ui.card(r);
+    let q = rect(r.x + 14.0, r.y, r.w - 80.0, r.h);
+    ui.text(tr("Moving wallpaper"), rect(q.x, r.y + 10.0, q.w, 20.0), 13.5, 600, c.text);
+    ui.text(word, rect(q.x, r.y + 30.0, q.w, 17.0), 12.0, 400, col);
+    let act = match st.films.first() {
+        Some(p) if !f.on && f.path.is_empty() => Act::Film(p.clone()),
+        None if !f.on && f.path.is_empty() => Act::FilmAdd,
+        _ => Act::FilmOn(!f.on),
+    };
+    ui.toggle(r, 14.0, 16.0, f.on, tr("Moving wallpaper"), act);
 }
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
@@ -153,11 +176,13 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
-            a.cut_top(4.0);
+            moving(ui, a.cut_top(58.0));
+            a.cut_top(8.0);
             let foot = a.cut_bottom(34.0);
             a.cut_bottom(10.0);
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
-            ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
+            let rows = (st.films.len() + 1).div_ceil(3) + st.wallpapers.len().div_ceil(3);
+            ui.out.body = Some((a, rows as f32 * 88.0 + 2.0 * 28.0));
         }
         Island::Apps => {
             let rest = &st.tasks[ui.ctx.apps.min(st.tasks.len())..];
@@ -548,6 +573,43 @@ pub fn body(ui: &mut Ui, w: &What) {
     if *w != What::Widget(Island::Wallpaper) {
         return;
     }
+    let c = ui.c;
+    ui.text(tr("Videos"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+    // The last tile adds one.
+    let tiles: Vec<Option<&String>> = st.films.iter().map(Some).chain([None]).collect();
+    for row in tiles.chunks(3) {
+        for (p, r) in row.iter().zip(a.cut_top(88.0).columns(3, 8.0)) {
+            let r = rect(r.x, r.y, r.w, r.h - 8.0);
+            let Some(p) = p else {
+                ui.p.fill(r, 12.0, c.card);
+                ui.p.icon(g::ADD, rect(r.x, r.cy() - 22.0, r.w, 24.0), 16.0, c.dim);
+                let word = if st.film_busy { tr("Getting it ready…") } else { tr("Add a video") };
+                ui.center(word, rect(r.x, r.cy() + 6.0, r.w, 16.0), 11.5, 400, c.dim);
+                if st.film_busy {
+                    continue;
+                }
+                ui.spot(r, tr("Add a video"), 12.0, Act::FilmAdd);
+                continue;
+            };
+            match st.icon(&format!("film:{p}")) {
+                Some(b) => ui.p.image(&b, r, 12.0, 1.0),
+                None => ui.p.fill(r, 12.0, c.card),
+            }
+            let on = st.cfg.film.on && st.cfg.film.path == **p;
+            if on {
+                ui.p.stroke(r, 12.0, 2.5, c.accent);
+            }
+            let b = rect(r.x + 8.0, r.bottom() - 30.0, 22.0, 22.0);
+            ui.p.circle(b.cx(), b.cy(), 11.0, if on { c.accent } else { smooth_core::color::rgb(0x000000).alpha(0.55) });
+            ui.p.icon(if on { g::CHECK } else { g::PLAY }, b, 10.0, if on { c.on_accent } else { smooth_core::color::rgb(0xffffff) });
+            let name = smooth_platform::util::file_stem(p);
+            let s = ui.spot(r, &name, 12.0, Act::Film(p.to_string()));
+            s.role = Role::Radio(on);
+            s.alt = Act::Reveal(p.to_string());
+            s.tip = Some(name);
+        }
+    }
+    ui.text(tr("Pictures"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
     for row in st.wallpapers.chunks(3) {
         for (p, r) in row.iter().zip(a.cut_top(88.0).columns(3, 8.0)) {
             let r = rect(r.x, r.y, r.w, r.h - 8.0);

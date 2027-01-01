@@ -222,6 +222,7 @@ pub struct App {
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
     quit: bool,
+    film: Option<std::process::Child>,
 }
 
 pub fn file(name: &str) -> PathBuf {
@@ -326,6 +327,7 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            film: None,
             quit: false,
         };
         a.tidy();
@@ -349,6 +351,7 @@ impl App {
         a.after(Tick::Care, 3 * 60_000);
         a.let_care();
         a.arrived();
+        a.show_film();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
@@ -1097,9 +1100,31 @@ impl App {
                 }
                 self.dirty |= topic::WALL;
             }
-            Msg::Wallpapers(v) => {
-                st.wallpapers = v;
+            Msg::Wallpapers(v, films) => {
+                (st.wallpapers, st.films) = (v, films);
                 self.dirty |= topic::WALL;
+            }
+            // An earlier one may still have something to say.
+            Msg::Film(pid, s) => {
+                if self.film.as_ref().is_some_and(|f| f.id() == pid) && st.film != s {
+                    st.film = s;
+                    self.dirty |= topic::WALL;
+                }
+            }
+            Msg::FilmBusy => {
+                st.film_busy = true;
+                self.dirty |= topic::WALL;
+            }
+            Msg::FilmMade(p) => {
+                st.film_busy = false;
+                self.dirty |= topic::WALL;
+                match p {
+                    Some(p) => {
+                        self.set(move |c| (c.film.on, c.film.path) = (true, p));
+                        jobs::wallpapers(&self.link);
+                    }
+                    None => self.say(tr("This video cannot be played"), ""),
+                }
             }
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
@@ -2052,6 +2077,9 @@ impl App {
         if cares(&now) && (!cares(&was) || was.care.by_itself != now.care.by_itself) {
             self.after(Tick::Care, 0);
         }
+        if was.film != now.film {
+            self.show_film();
+        }
         if now.general.updates && !was.general.updates {
             self.look_for_update();
         }
@@ -2069,6 +2097,21 @@ impl App {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;
+    }
+
+    /// Start the video in front of the wallpaper, or end it.
+    fn show_film(&mut self) {
+        // Letting go of the old one ends it.
+        self.film = None;
+        self.st.film = Showing::Nothing;
+        let f = &self.st.cfg.film;
+        if f.on && !self.run.hands_off {
+            self.film = crate::film::start(&self.link, &f.path);
+            if self.film.is_none() {
+                self.st.film = Showing::Failed;
+            }
+        }
+        self.dirty |= topic::WALL;
     }
 
     pub fn save(&mut self) {
@@ -2101,6 +2144,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.film = None;
         os::care::halt();
         self.screen_time();
         self.save();

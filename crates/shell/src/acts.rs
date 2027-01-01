@@ -342,9 +342,18 @@ impl App {
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
-            Act::Wallpaper(p) => util::thread("set wallpaper", move || {
-                wallpaper::set(&p);
-            }),
+            Act::Wallpaper(p) => {
+                // Whoever chooses a picture wants to see it.
+                if self.st.cfg.film.on {
+                    self.set(|c| c.film.on = false);
+                }
+                util::thread("set wallpaper", move || {
+                    wallpaper::set(&p);
+                })
+            }
+            Act::Film(p) => self.set(move |c| (c.film.on, c.film.path) = (true, p.clone())),
+            Act::FilmOn(on) => self.set(move |c| c.film.on = on),
+            Act::FilmAdd => crate::film::add(&self.link),
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;

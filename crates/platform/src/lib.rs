@@ -9,6 +9,7 @@ pub mod bluetooth;
 pub mod care;
 pub mod clipboard;
 pub mod files;
+pub mod film;
 pub mod image;
 pub mod keys;
 pub mod media;

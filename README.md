@@ -83,6 +83,9 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
+**A wallpaper that moves**, if you want one: a silent video on the main screen, chosen in Settings → Appearance → Wallpaper. It rests
+while windows cover it, while the computer is locked and on battery. Your own wallpaper is never changed, so it is there again when the video is off.
+
 Colours follow the wallpaper. There is a dark and a light theme, English and Polish, keyboard control everywhere, names
 and values for screen readers, and no movement when Windows is told to show no animations.
 

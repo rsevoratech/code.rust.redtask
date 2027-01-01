@@ -56,6 +56,20 @@ glass keeps it apart from a light wallpaper.
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
 
+## A wallpaper that moves
+
+A video (`film.rs`) plays in a window between the wallpaper and the icons, a child of the `WorkerW` that Explorer makes when asked. The wallpaper
+itself is never set: when the window goes, the picture is there again. Media Foundation decodes on the graphics chip.
+
+It has a process of its own, `RedTask --film`, which tells the bar in single words what it is doing. The bar holds the other end of its input. When
+that closes, because the video was turned off or the bar has ended in any way, the process ends too, so the program file is free for an update.
+
+Twice a second it looks at whether anybody can see the desktop. It pauses when windows cover nearly all of the main screen, when the display is off,
+on the lock screen and on battery, and after two minutes of that it lets go of the video and its memory. The colours of the bar still come from the picture.
+
+A video that is added is first made cheap to play by another process (`--film-make`): at most Full HD, 24 pictures a second, a minute at most, no sound,
+and an end that melts into the beginning. The original stays as it is; the result lies in the data folder under `films`.
+
 ## Movement
 
 `motion` describes springs by angular frequency and damping, and keeps an exact model of each one that runs. When a movement is
